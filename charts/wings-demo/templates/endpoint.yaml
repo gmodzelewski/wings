@@ -1,0 +1,10 @@
+{{- if .Values.features.maas }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: wings-llm-endpoint
+  namespace: {{ .Release.Namespace }}
+data:
+  model_name: {{ .Values.model | quote }}
+  openai_base_url: {{ .Values.baseUrl | quote }}
+{{- end }}

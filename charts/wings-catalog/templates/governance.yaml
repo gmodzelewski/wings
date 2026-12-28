@@ -1,0 +1,25 @@
+{{- range $kind := list "MaaSSubscription" "MaaSAuthPolicy" }}
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: {{ $kind }}
+metadata:
+  name: {{ $.Values.subscription }}
+  namespace: models-as-a-service
+  labels:
+    app.kubernetes.io/part-of: wings-demo
+spec:
+  {{ if eq $kind "MaaSSubscription" }}owner{{ else }}subjects{{ end }}:
+    groups:
+      - name: system:authenticated
+    users: []
+  modelRefs:
+    {{- range $.Values.models }}
+    - name: {{ . | quote }}
+      namespace: {{ $.Release.Namespace }}
+      {{- if eq $kind "MaaSSubscription" }}
+      tokenRateLimits:
+        - limit: 1000000
+          window: 1m
+      {{- end }}
+    {{- end }}
+{{- end }}

@@ -1,5 +1,6 @@
-apiVersion: maas.opendatahub.io/v1alpha1
-kind: ExternalModel
+# RHOAI 3.5+: provider owns credentials; model owns routing/target translation.
+apiVersion: inference.opendatahub.io/v1alpha1
+kind: ExternalProvider
 metadata:
   name: gpt-oss-120b
   namespace: my-first-model
@@ -10,6 +11,24 @@ metadata:
 spec:
   provider: openai
   endpoint: maas-rhdp.apps.maas.redhatworkshops.io
-  targetModel: gpt-oss-120b
-  credentialRef:
-    name: wings-maas-upstream-api-key
+  auth:
+    type: apikey
+    secretRef:
+      name: wings-maas-upstream-api-key
+---
+apiVersion: inference.opendatahub.io/v1alpha1
+kind: ExternalModel
+metadata:
+  name: gpt-oss-120b
+  namespace: my-first-model
+  labels:
+    app.kubernetes.io/part-of: wings-demo
+    opendatahub.io/dashboard: "true"
+    opendatahub.io/genai-asset: "true"
+spec:
+  externalProviderRefs:
+    - ref:
+        name: gpt-oss-120b
+      targetModel: gpt-oss-120b
+      apiFormat: openai-chat
+      path: /v1/chat/completions

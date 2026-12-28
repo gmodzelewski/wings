@@ -1,0 +1,53 @@
+{{- range .Values.models }}
+---
+# RHOAI 3.5+: provider owns credentials; model owns routing/target translation.
+apiVersion: inference.opendatahub.io/v1alpha1
+kind: ExternalProvider
+metadata:
+  name: {{ . | quote }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: wings-demo
+    opendatahub.io/dashboard: "true"
+    opendatahub.io/genai-asset: "true"
+spec:
+  provider: openai
+  endpoint: {{ $.Values.endpoint | quote }}
+  auth:
+    type: apikey
+    secretRef:
+      name: wings-maas-upstream-api-key
+---
+apiVersion: inference.opendatahub.io/v1alpha1
+kind: ExternalModel
+metadata:
+  name: {{ . | quote }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: wings-demo
+    opendatahub.io/dashboard: "true"
+    opendatahub.io/genai-asset: "true"
+spec:
+  externalProviderRefs:
+    - ref:
+        name: {{ . | quote }}
+      targetModel: {{ . | quote }}
+      apiFormat: openai-chat
+      path: /v1/chat/completions
+
+---
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSModelRef
+metadata:
+  name: {{ . | quote }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: wings-demo
+    opendatahub.io/dashboard: "true"
+    opendatahub.io/genai-asset: "true"
+spec:
+  modelRef:
+    kind: ExternalModel
+    name: {{ . | quote }}
+
+{{- end }}

@@ -1,6 +1,9 @@
 # RHOAI 3.4 RHAI index has langgraph 1.x only. Install with:
 # pip install -r requirements.txt --extra-index-url https://pypi.org/simple
 # Packages land in the notebook venv (not the PVC); re-run pip after a workbench restart.
+# The RHOAI notebook image's odh-elyra 5.0.0 requires Click 8.1.8.
+click==8.1.8
+huggingface-hub>=0.34.0,<1.17
 langchain>=0.3.0,<1.0.0
 langchain-openai>=0.2.0,<1.0.0
 langchain-core>=0.3.0,<1.0.0

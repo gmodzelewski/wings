@@ -4,10 +4,14 @@
 from __future__ import annotations
 
 import base64
+import json
+
 import os
 import subprocess
 import sys
 from dataclasses import dataclass
+
+from configure_workbench_llm import has_secret_references
 
 
 @dataclass
@@ -246,10 +250,6 @@ def judge_api_key_populated(key_b64: str) -> bool:
     return bool(key_b64.strip())
 
 
-def workbench_has_judge_mount(mount_paths: list[str], volume_secret_names: list[str]) -> bool:
-    return "/etc/wings-judge-llm" in mount_paths and "wings-judge-llm" in volume_secret_names
-
-
 def decode_secret_value(b64: str) -> str | None:
     if not b64.strip():
         return None
@@ -315,7 +315,10 @@ def crd_exists(suffix: str) -> bool:
 
 
 def check_maas_crds() -> CheckResult:
-    has_external = crd_exists("externalmodels.maas.opendatahub.io")
+    has_external = (
+        crd_exists("externalmodels.inference.opendatahub.io")
+        and crd_exists("externalproviders.inference.opendatahub.io")
+    )
     has_modelref = crd_exists("maasmodelrefs.maas.opendatahub.io") or crd_exists(
         "maasmodelrefs.models.opendatahub.io"
     )
@@ -324,7 +327,7 @@ def check_maas_crds() -> CheckResult:
     return CheckResult(
         "maas crds",
         False,
-        "externalmodels/maasmodelrefs CRDs missing — enable modelsAsService on DSC",
+        "RHOAI 3.5+ ExternalProvider/ExternalModel/ModelRef CRDs missing — enable aigateway.modelsAsAService on DSC",
     )
 
 
@@ -1111,44 +1114,15 @@ def check_limitador_redis() -> CheckResult:
     return CheckResult("limitador redis storage", True)
 
 
-def check_workbench_judge_mount(project: str, workbench: str) -> CheckResult:
-    mount_result = _oc(
-        [
-            "get",
-            NOTEBOOK_API,
-            workbench,
-            "-n",
-            project,
-            "-o",
-            "jsonpath={.spec.template.spec.containers[0].volumeMounts[*].mountPath}",
-        ]
-    )
-    volume_result = _oc(
-        [
-            "get",
-            NOTEBOOK_API,
-            workbench,
-            "-n",
-            project,
-            "-o",
-            "jsonpath={.spec.template.spec.volumes[*].secret.secretName}",
-        ]
-    )
-    if mount_result.returncode != 0 or volume_result.returncode != 0:
-        return CheckResult(
-            "workbench judge mount",
-            False,
-            f"notebook/{workbench} not found in {project}",
-        )
-    mount_paths = [p for p in mount_result.stdout.split() if p]
-    volume_secrets = [v for v in volume_result.stdout.split() if v]
-    if workbench_has_judge_mount(mount_paths, volume_secrets):
-        return CheckResult("workbench judge mount", True)
+def check_workbench_judge_config(project: str, workbench: str) -> CheckResult:
+    result = _oc(["get", NOTEBOOK_API, workbench, "-n", project, "-o", "json"])
+    if result.returncode != 0:
+        return CheckResult("workbench judge config", False, f"notebook/{workbench} not found in {project}")
+    if has_secret_references(json.loads(result.stdout), workbench):
+        return CheckResult("workbench judge config", True)
     return CheckResult(
-        "workbench judge mount",
-        False,
-        "missing /etc/wings-judge-llm — oc apply -f manifests/workbench-wings-demo.yaml "
-        "then stop/start workbench (dashboard reconcile can strip custom mounts)",
+        "workbench judge config", False,
+        "missing individual Secret references — run scripts/configure_workbench_llm.py and restart the workbench",
     )
 
 
@@ -1159,10 +1133,10 @@ def run_checks(skip_llm: bool = False) -> list[CheckResult]:
     llm_model = os.environ.get("WINGS_LLM_MODEL", "llama-32-3b-instruct")
     sr_template = os.environ.get("WINGS_SR_TEMPLATE", "vllm-cuda-runtime-template")
 
-    maas_model = os.environ.get("WINGS_MAAS_MODEL", "gpt-oss-120b")
+    maas_model = os.environ.get("WINGS_MAAS_MODEL", "qwen38-27b")
     maas_catalog = os.environ.get(
         "WINGS_MAAS_CATALOG_MODELS",
-        "gpt-oss-120b gpt-oss-20b llama-scout-17b qwen36-35b-a3b",
+        "gpt-oss-120b gpt-oss-20b llama-scout-17b qwen36-35b-a3b qwen38-27b",
     ).split()
 
     results = [
@@ -1207,7 +1181,7 @@ def run_checks(skip_llm: bool = False) -> list[CheckResult]:
         check_secret_data_key(project, "MAAS_MODEL", "agent secret MAAS_MODEL"),
         check_secret_data_key(project, "MAAS_BASE_URL", "agent secret MAAS_BASE_URL"),
         check_judge_base_url_routed_via_local_maas(project),
-        check_workbench_judge_mount(project, workbench),
+        check_workbench_judge_config(project, workbench),
         ]
     )
     if not skip_llm:

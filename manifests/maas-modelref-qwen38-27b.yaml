@@ -1,0 +1,13 @@
+apiVersion: maas.opendatahub.io/v1alpha1
+kind: MaaSModelRef
+metadata:
+  name: qwen38-27b
+  namespace: my-first-model
+  labels:
+    app.kubernetes.io/part-of: wings-demo
+    opendatahub.io/dashboard: "true"
+    opendatahub.io/genai-asset: "true"
+spec:
+  modelRef:
+    kind: ExternalModel
+    name: qwen38-27b

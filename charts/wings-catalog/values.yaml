@@ -1,0 +1,8 @@
+models:
+  - gpt-oss-120b
+  - gpt-oss-20b
+  - llama-scout-17b
+  - qwen36-35b-a3b
+  - qwen38-27b
+subscription: wings-demo
+endpoint: maas-rhdp.apps.maas.redhatworkshops.io

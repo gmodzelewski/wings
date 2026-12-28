@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")"
+python_bin="${WINGS_PYTHON:-.venv/bin/python}"
+if [[ ! -x "$python_bin" ]]; then
+  echo 'Create .venv and install requirements-lifecycle.txt, or set WINGS_PYTHON to the Python executable.' >&2
+  exit 1
+fi
+exec "$python_bin" -u -m lifecycle "$@"

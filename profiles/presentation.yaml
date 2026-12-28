@@ -1,0 +1,9 @@
+project: wings-demo
+model: qwen38-27b
+features:
+  monitoring: true
+  maas: true
+  agent: true
+  playground: true
+  evalhub: true
+  mcp: true

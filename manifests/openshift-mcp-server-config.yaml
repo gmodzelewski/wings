@@ -2,6 +2,10 @@
 # The MCP lifecycle operator rejects the MCPServer until this ConfigMap exists
 # in the same namespace (name and config.toml key are fixed by the catalog template).
 #
+# Auth model for this lab config:
+#   - HTTP /mcp: no require_oauth — Playground MCP Auth token must be left empty
+#   - Kubernetes API: pod uses SA mcp-viewer (ClusterRole view) below
+#
 # Docs:
 #   https://www.redhat.com/en/blog/manage-mcp-servers-red-hat-openshift-mcp-lifecycle-operator
 #   https://github.com/openshift/openshift-mcp-server/blob/main/docs/configuration.md

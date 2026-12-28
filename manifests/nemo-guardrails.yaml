@@ -12,7 +12,7 @@ data:
     models:
       - type: main
         engine: openai
-        model: qwen36-35b-a3b
+        model: qwen38-27b
         api_key_env_var: OPENAI_API_KEY
         parameters:
           base_url: "http://wings-unguarded-llm.nemo-quickstart.svc.cluster.local:8080/v1"

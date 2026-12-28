@@ -1,0 +1,143 @@
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: wings-demo
+  namespace: {{ .Release.Namespace }}
+  labels:
+    opendatahub.io/dashboard: "true"
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: wings-demo
+  namespace: {{ .Release.Namespace }}
+  labels:
+    opendatahub.io/dashboard: "true"
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 20Gi
+---
+apiVersion: kubeflow.org/v1
+kind: Notebook
+metadata:
+  name: wings-demo
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: wings-demo
+    opendatahub.io/dashboard: "true"
+  annotations:
+    notebooks.opendatahub.io/inject-oauth: "true"
+    notebooks.opendatahub.io/last-image-selection: "s2i-generic-data-science-notebook:{{ .Values.notebookImage }}"
+    opendatahub.io/accelerator-name: ""
+    opendatahub.io/hardware-profile-name: default-profile
+    opendatahub.io/hardware-profile-namespace: redhat-ods-applications
+    opendatahub.io/image-display-name: Jupyter Data Science
+    opendatahub.io/mlflow-instance: mlflow
+    openshift.io/description: WINGS presenter workbench for autolog and eval
+    openshift.io/display-name: wings-demo
+spec:
+  template:
+    spec:
+      initContainers:
+        - name: clone-wings
+          image: image-registry.openshift-image-registry.svc:5000/redhat-ods-applications/s2i-generic-data-science-notebook:{{ .Values.notebookImage }}
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/bash
+            - -lc
+            - |
+              set -euo pipefail
+              DEST=/opt/app-root/src/wings
+              if [ -d "$DEST/.git" ]; then
+                echo "wings clone already present"
+                exit 0
+              fi
+              if [ -e "$DEST" ]; then
+                echo "error: $DEST exists but is not a git repo; remove it and restart the workbench" >&2
+                exit 1
+              fi
+              git clone https://github.com/gmodzelewski/wings.git "$DEST"
+          volumeMounts:
+            - mountPath: /opt/app-root/src
+              name: wings-demo
+      containers:
+        - name: wings-demo
+          image: image-registry.openshift-image-registry.svc:5000/redhat-ods-applications/s2i-generic-data-science-notebook:{{ .Values.notebookImage }}
+          imagePullPolicy: IfNotPresent
+          workingDir: /opt/app-root/src/wings
+          env:
+            - name: MLFLOW_WORKSPACE
+              value: {{ .Release.Namespace }}
+            - name: WINGS_PROJECT
+              value: {{ .Release.Namespace }}
+            {{- if .Values.features.maas }}
+            - name: WINGS_SECRET_REVISION
+              value: {{ .Values.credentialsRevision | quote }}
+            - name: JUDGE_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: wings-judge-llm
+                  key: JUDGE_API_KEY
+            - name: JUDGE_BASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: wings-judge-llm
+                  key: JUDGE_BASE_URL
+            - name: JUDGE_MODEL
+              valueFrom:
+                secretKeyRef:
+                  name: wings-judge-llm
+                  key: JUDGE_MODEL
+            - name: MAAS_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: wings-judge-llm
+                  key: MAAS_API_KEY
+            - name: MAAS_BASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: wings-judge-llm
+                  key: MAAS_BASE_URL
+            - name: MAAS_MODEL
+              valueFrom:
+                secretKeyRef:
+                  name: wings-judge-llm
+                  key: MAAS_MODEL
+            {{- end }}
+            - name: NOTEBOOK_ARGS
+              value: |-
+                --ServerApp.port=8888
+                --ServerApp.token=''
+                --ServerApp.password=''
+                --ServerApp.base_url=/notebook/{{ .Release.Namespace }}/wings-demo
+                --ServerApp.quit_button=False
+            - name: JUPYTER_IMAGE
+              value: image-registry.openshift-image-registry.svc:5000/redhat-ods-applications/s2i-generic-data-science-notebook:{{ .Values.notebookImage }}
+          ports:
+            - containerPort: 8888
+              name: notebook-port
+              protocol: TCP
+          resources:
+            limits:
+              cpu: "2"
+              memory: 4Gi
+            requests:
+              cpu: "1"
+              memory: 4Gi
+          volumeMounts:
+            - mountPath: /opt/app-root/src
+              name: wings-demo
+            - mountPath: /dev/shm
+              name: shm
+      enableServiceLinks: false
+      serviceAccountName: wings-demo
+      volumes:
+        - name: wings-demo
+          persistentVolumeClaim:
+            claimName: wings-demo
+        - name: shm
+          emptyDir:
+            medium: Memory

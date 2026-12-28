@@ -7,11 +7,6 @@ from pathlib import Path
 from typing import Iterable
 
 WINGS_SECRET_DIR = Path("/etc/wings-judge-llm")
-UPSTREAM_SECRET_DIR = Path("/etc/wings-maas-upstream-api-key")
-WORKSHOP_BASE_URL = os.environ.get(
-    "WINGS_WORKSHOP_BASE_URL",
-    "https://maas-rhdp.apps.maas.redhatworkshops.io/v1",
-)
 WINGS_SECRET_KEYS = (
     "JUDGE_API_KEY",
     "JUDGE_BASE_URL",
@@ -29,39 +24,8 @@ _ENV_FILE = Path(__file__).resolve().parent / ".env"
 _REQUIRED_MAAS_KEYS = ("MAAS_MODEL", "MAAS_BASE_URL")
 
 
-def read_upstream_api_key() -> str:
-    path = UPSTREAM_SECRET_DIR / "api-key"
-    if path.is_file():
-        return path.read_text().strip()
-    return ""
-
-
-def _looks_like_broken_gateway_url(url: str) -> bool:
-    return bool(url) and "maas.redhatworkshops.io" not in url and (
-        "openshift-ai-inference" in url or "/my-first-model/" in url
-    )
-
-
-def apply_workshop_direct_fallback() -> None:
-    """Stormshift gateway inference cannot inject upstream creds; use workshop URL."""
-    upstream = read_upstream_api_key()
-    if not upstream:
-        return
-    maas_base = (os.environ.get("MAAS_BASE_URL") or "").strip()
-    if _looks_like_broken_gateway_url(maas_base):
-        os.environ["MAAS_BASE_URL"] = WORKSHOP_BASE_URL
-        os.environ["MAAS_API_KEY"] = upstream
-    judge_base = (os.environ.get("JUDGE_BASE_URL") or "").strip()
-    judge_key = (os.environ.get("JUDGE_API_KEY") or "").strip()
-    if _looks_like_broken_gateway_url(judge_base) and (
-        not judge_key or judge_key.startswith("sk-oai-")
-    ):
-        os.environ["JUDGE_BASE_URL"] = WORKSHOP_BASE_URL
-        os.environ["JUDGE_API_KEY"] = upstream
-
-
 def load_wings_secret_env() -> None:
-    """Load LLM config from the workbench-mounted Secret (RHOAI strips secretKeyRef env)."""
+    """Read a legacy file-mounted Secret when present."""
     if not WINGS_SECRET_DIR.is_dir():
         return
     for key in WINGS_SECRET_KEYS:
@@ -71,29 +35,34 @@ def load_wings_secret_env() -> None:
 
 
 def ensure_maas_env(require_secret: bool = False) -> None:
-    """Load agent LLM config from Secret mount, .env (local), then module defaults."""
+    """Use injected LLM configuration, a legacy Secret mount, or local configuration."""
     load_wings_secret_env()
 
     if WINGS_SECRET_DIR.is_dir():
         missing = [
             key
             for key in _REQUIRED_MAAS_KEYS
-            if not os.environ.get(key) and not (WINGS_SECRET_DIR / key).is_file()
+            if not (os.environ.get(key) or "").strip()
         ]
         if missing:
             keys = ", ".join(missing)
             raise RuntimeError(
                 f"{keys} missing from Secret wings-judge-llm mount at {WINGS_SECRET_DIR}. "
-                "oc apply -f manifests/secret-wings-judge-llm.yaml (or .example.yaml), "
-                "then stop/start workbench wings-demo."
+                "Re-run install.sh to restore the validated MaaS config; "
+                "do not overwrite a populated Secret with the empty example."
             )
-    elif not require_secret:
-        try:
-            from dotenv import load_dotenv
+    elif require_secret or os.environ.get("KUBERNETES_SERVICE_HOST"):
+        missing = [key for key in _REQUIRED_MAAS_KEYS if not (os.environ.get(key) or "").strip()]
+        if missing:
+            raise RuntimeError(
+                f"{', '.join(missing)} missing from the workbench environment. "
+                "Configure individual secretKeyRef entries for wings-judge-llm "
+                "and restart the workbench; creating the Secret alone does not inject it."
+            )
+    elif not require_secret and _ENV_FILE.is_file():
+        from dotenv import load_dotenv
 
-            load_dotenv(_ENV_FILE)
-        except ImportError:
-            pass
+        load_dotenv(_ENV_FILE)
 
     os.environ.setdefault("MAAS_MODEL", DEFAULT_MAAS_MODEL)
     os.environ.setdefault("MAAS_BASE_URL", DEFAULT_MAAS_BASE_URL)
@@ -116,8 +85,6 @@ def ensure_maas_env(require_secret: bool = False) -> None:
     maas_model = (os.environ.get("MAAS_MODEL") or "").strip()
     if judge_model and maas_model in {"", DEFAULT_MAAS_MODEL} and judge_model != DEFAULT_MAAS_MODEL:
         os.environ["MAAS_MODEL"] = judge_model
-
-    apply_workshop_direct_fallback()
 
 
 def print_workbench_env(keys: Iterable[str]) -> None:

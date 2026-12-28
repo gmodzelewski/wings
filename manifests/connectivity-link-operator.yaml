@@ -1,6 +1,8 @@
 # Red Hat Connectivity Link (Kuadrant) — MaaS / Authorino prerequisite.
 # Subscription only — uses existing global-operators OG in openshift-operators.
 # Do NOT add another OperatorGroup here (OLM allows one per namespace).
+# Channel stable-1.4 installs rhcl 1.4.x aligned with authorino 1.4.x (RH docs;
+# channel "stable" can lag and fail OLM resolution against newer authorino).
 apiVersion: operators.coreos.com/v1alpha1
 kind: Subscription
 metadata:
@@ -9,7 +11,7 @@ metadata:
   labels:
     app.kubernetes.io/part-of: wings-demo
 spec:
-  channel: stable
+  channel: stable-1.4
   installPlanApproval: Automatic
   name: rhcl-operator
   source: redhat-operators

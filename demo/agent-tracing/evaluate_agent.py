@@ -73,11 +73,8 @@ def get_agent():
 
 def predict_fn(user_message: str) -> str:
     agent = get_agent()
-    try:
-        result = agent.invoke({"messages": [{"role": "user", "content": user_message}]})
-        return result["messages"][-1].content
-    except Exception as exc:
-        return f"Error: {exc}"
+    result = agent.invoke({"messages": [{"role": "user", "content": user_message}]})
+    return result["messages"][-1].content
 
 
 def run_evaluation() -> dict:

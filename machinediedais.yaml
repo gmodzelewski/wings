@@ -1,0 +1,84 @@
+apiVersion: machine.openshift.io/v1beta1
+kind: Machine
+metadata:
+  annotations:
+    machine.openshift.io/instance-state: running
+  labels:
+    machine.openshift.io/cluster-api-cluster: ocp-t5tpl
+    machine.openshift.io/cluster-api-machine-role: master
+    machine.openshift.io/cluster-api-machine-type: master
+    machine.openshift.io/instance-type: g6.16xlarge
+    machine.openshift.io/region: eu-central-1
+    machine.openshift.io/zone: eu-central-1a
+  name: ocp-t5tpl-master-0
+  namespace: openshift-machine-api
+spec:
+  lifecycleHooks:
+    preDrain:
+    - name: EtcdQuorumOperator
+      owner: clusteroperator/etcd
+  providerID: aws:///eu-central-1a/i-071ffe7172eda6954
+  providerSpec:
+    value:
+      ami:
+        id: ami-0c8a0ad967ba0fb89
+      apiVersion: machine.openshift.io/v1beta1
+      blockDevices:
+      - ebs:
+          encrypted: true
+          iops: 2000
+          kmsKey:
+            arn: ""
+          volumeSize: 1500
+          volumeType: io1
+      capacityReservationId: ""
+      credentialsSecret:
+        name: aws-cloud-credentials
+      deviceIndex: 0
+      iamInstanceProfile:
+        id: ocp-t5tpl-master-profile
+      instanceType: g6.16xlarge
+      kind: AWSMachineProviderConfig
+      loadBalancers:
+      - name: ocp-t5tpl-int
+        type: network
+      - name: ocp-t5tpl-ext
+        type: network
+      metadata:
+        creationTimestamp: null
+      placement:
+        availabilityZone: eu-central-1a
+        region: eu-central-1
+      securityGroups:
+      - filters:
+        - name: tag:Name
+          values:
+          - ocp-t5tpl-node
+      - filters:
+        - name: tag:Name
+          values:
+          - ocp-t5tpl-lb
+      - filters:
+        - name: tag:Name
+          values:
+          - ocp-t5tpl-controlplane
+      subnet:
+        filters:
+        - name: tag:Name
+          values:
+          - ocp-t5tpl-subnet-private-eu-central-1a
+      tags:
+      - name: kubernetes.io/cluster/ocp-t5tpl
+        value: owned
+      - name: Stack
+        value: project openshift-cluster-79hfd
+      - name: config
+        value: openshift-cluster
+      - name: guid
+        value: 79hfd
+      - name: owner
+        value: unknown
+      - name: uuid
+        value: 8ea40838-0a08-5874-a934-3095b0db5659
+      userDataSecret:
+        name: master-user-data

@@ -3,7 +3,22 @@
 **Time:** 8 minutes live (operators pre-enabled) | **Role:** Platform engineer  
 **Where:** Laptop terminal (`oc get` only), standalone MLflow UI (`/mlflow`), RHOAI console (**Develop & train → Evaluations**)
 
-## Know
+## Live checks for 3.6
+
+Run `./install.sh --prepare` before presenting. Select project and MLflow workspace **wings-demo**. The preinstalled Llama in my-first-model stays available as a stopped backup. See the [extension guide](../docs/lifecycle.md) for platform and demo dependencies.
+
+```bash
+./wings inspect
+oc get dsc,dsci
+oc get monitoring default-monitoring
+oc get persesdashboard -n redhat-ods-monitoring
+oc get maasmodelref,notebook,evalhub,ogxserver,sandbox -n wings-demo
+helm list -n wings-demo
+```
+
+Open the completed ARC Easy sample in Evaluations, then the **wings-react-agent** experiment in MLflow.
+
+## Historical 3.5 walkthrough
 
 WINGS installs three platform layers on OpenShift AI:
 
@@ -150,13 +165,13 @@ curl -skL -o /dev/null -w "%{http_code}\n" "${MLFLOW_UI}/health"
 
 ### 7. Confirm MaaS external judge model (pre-staged)
 
-`install.sh` enables MaaS (`aigateway.modelsAsAService`), Gen AI Studio (Service Mesh 3 + OGX + MCP Catalog flags), registers workshop **gpt-oss-120b** as an `ExternalModel`, and patches judge Secret `wings-judge-llm` with the in-cluster gateway URL. MaaS judges do not require Playground.
+`install.sh` enables MaaS (`aigateway.modelsAsAService`), Gen AI Studio (Service Mesh 3 + OGX + MCP Catalog flags), registers five workshop models as RHOAI 3.5+ `ExternalProvider` + `ExternalModel` pairs (default notebook agent/judge: **qwen38-27b**), and patches judge Secret `wings-judge-llm` with the in-cluster gateway URL. MaaS judges do not require Playground. Both governance resources cover every selected catalog model. The installer validates inference and auth rejection from inside the workbench before reporting success. See [guide comparison](maas-guide-comparison.md).
 
 ```bash
 oc get datasciencecluster default-dsc \
   -o jsonpath='{.spec.components.aigateway.modelsAsAService.managementState}{"\n"}'
-oc get externalmodel gpt-oss-120b -n my-first-model
-oc get maasmodelref gpt-oss-120b -n my-first-model
+oc get externalmodels.inference.opendatahub.io -n my-first-model
+oc get maasmodelref -n my-first-model
 ```
 
 **Console (RHOAI 3.5):** **Gen AI Studio → AI asset endpoints → Models** — **gpt-oss-120b** listed; **Gen AI Studio → API keys** — create a MaaS key for subscription `redhat-maas`.

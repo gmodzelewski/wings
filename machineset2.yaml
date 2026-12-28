@@ -1,0 +1,81 @@
+apiVersion: machine.openshift.io/v1beta1
+kind: MachineSet
+metadata:
+  annotations:
+    capacity.cluster-autoscaler.kubernetes.io/labels: kubernetes.io/arch=amd64
+
+    machine.openshift.io/memoryMb: "65536"
+    machine.openshift.io/vCPU: "16"
+  labels:
+    machine.openshift.io/cluster-api-cluster: ocp-7tq5k
+  name: ocp-7tq5k-worker-eu-central-1d
+  namespace: openshift-machine-api
+spec:
+  replicas: 0
+  selector:
+    matchLabels:
+      machine.openshift.io/cluster-api-cluster: ocp-7tq5k
+      machine.openshift.io/cluster-api-machineset: ocp-7tq5k-worker-eu-central-1b
+  template:
+    metadata:
+      labels:
+        machine.openshift.io/cluster-api-cluster: ocp-7tq5k
+        machine.openshift.io/cluster-api-machine-role: worker
+        machine.openshift.io/cluster-api-machine-type: worker
+        machine.openshift.io/cluster-api-machineset: ocp-7tq5k-worker-eu-central-1b
+    spec:
+      providerSpec:
+        value:
+          ami:
+            id: ami-0c8a0ad967ba0fb89
+          apiVersion: machine.openshift.io/v1beta1
+          blockDevices:
+          - ebs:
+              encrypted: true
+              iops: 0
+              kmsKey:
+                arn: ""
+              volumeSize: 1500
+              volumeType: gp3
+          capacityReservationId: ""
+          credentialsSecret:
+            name: aws-cloud-credentials
+          deviceIndex: 0
+          iamInstanceProfile:
+            id: ocp-7tq5k-worker-profile
+          instanceType: g6.16xlarge
+          kind: AWSMachineProviderConfig
+          metadata:
+            creationTimestamp: null
+          placement:
+            availabilityZone: eu-central-1a
+            region: eu-central-1
+          securityGroups:
+          - filters:
+            - name: tag:Name
+              values:
+              - ocp-7tq5k-node
+          - filters:
+            - name: tag:Name
+              values:
+              - ocp-7tq5k-lb
+          subnet:
+            filters:
+            - name: tag:Name
+              values:
+              - ocp-7tq5k-subnet-private-eu-central-1a
+          tags:
+          - name: kubernetes.io/cluster/ocp-7tq5k
+            value: owned
+          - name: Stack
+            value: project openshift-cluster-6phht
+          - name: config
+            value: openshift-cluster
+          - name: guid
+            value: 6phht
+          - name: owner
+            value: unknown
+          - name: uuid
+            value: 51993251-7207-5f73-88bc-881a82dbdadf
+          userDataSecret:
+            name: worker-user-data

@@ -1,6 +1,10 @@
 # WINGS manifests
 
-Apply order for a fresh cluster (normally via `./install.sh`):
+For OpenShift AI 3.6, follow the [lifecycle guide](../docs/lifecycle.md). The CLI loads the Kuadrant, gateway and MLflow templates here plus the ignored provider credential. It deploys the current catalog and demo from [Helm charts](../charts/) and subscriptions from [platform/operators](../platform/operators/). Avoid applying the historical YAML alongside those releases.
+
+## Historical 3.5 standalone examples
+
+The earlier installation used this order.
 
 1. `mlflow-dev.yaml`, `namespace-my-first-model.yaml`
 2. `secret-wings-judge-llm.yaml` (from `secret-wings-judge-llm.example.yaml`; patched by install)
@@ -135,9 +139,20 @@ COO/OTel/Tempo/Loki namespaces, which removes their CSVs too), and
 WINGS created it from scratch, or surgically removes just the
 `enableUserWorkload` line if the ConfigMap pre-existed).
 
-## MaaS external model (gpt-oss-120b)
+## MaaS external models (RHOAI 3.5+)
 
-On RHOAI 3.5+, enable `spec.components.aigateway.modelsAsAService` (legacy `kserve.modelsAsService` cannot be re-enabled once Removed). Set `OdhDashboardConfig` `genAiStudio: true`, `modelAsService: true`, and `guardrails: true` (patched by `install.sh` when needed; Guardrails tab in Gen AI Studio Playground is Technology Preview and off by default). MaaS judges do not require OGX. Install **Red Hat Connectivity Link**: `install.sh` subscribes `rhcl-operator` from `redhat-operators` (via `connectivity-link-operator.yaml`) when `kuadrants.kuadrant.io` is missing, waits for the CRD, then applies `kuadrant-dev.yaml` (`Kuadrant` CR in `kuadrant-system`).
+On RHOAI 3.5+, enable `spec.components.aigateway.modelsAsAService` (legacy `kserve.modelsAsService` cannot be re-enabled once Removed). Set `OdhDashboardConfig` `genAiStudio: true`, `modelAsService: true`, and `guardrails: true` (patched by `install.sh` when needed; Guardrails tab in Gen AI Studio Playground is Technology Preview and off by default). MaaS judges do not require OGX. Install **Red Hat Connectivity Link**: `install.sh` subscribes `rhcl-operator` from `redhat-operators` channel `stable-1.4` (via `connectivity-link-operator.yaml`) when `kuadrants.kuadrant.io` is missing, waits for the CRD (fails fast on OLM `ResolutionFailed`), then applies `kuadrant-dev.yaml` (`Kuadrant` CR in `kuadrant-system`).
+
+The checked-in ExternalModel manifests use the RHOAI 3.5+ API
+`inference.opendatahub.io/v1alpha1`: each file declares an `ExternalProvider`
+with `auth.secretRef`, followed by an `ExternalModel` with `externalProviderRefs`,
+`targetModel`, `apiFormat: openai-chat`, and `path: /v1/chat/completions`.
+The legacy `maas.opendatahub.io` ExternalModel/`credentialRef` API is not the
+installation path. `MaaSModelRef`, `MaaSAuthPolicy` and `MaaSSubscription` remain
+in `maas.opendatahub.io`.
+
+See [MaaS guide comparison](../walkthrough/maas-guide-comparison.md) for reference,
+status gates and the workbench verification included in `install.sh`.
 
 ## Gen AI Studio (Playground + MCP Catalog)
 
@@ -154,7 +169,18 @@ MaaS and Playground are independent: judges use MaaS gateway; Playground uses OG
 
 Before **AI Hub → MCP servers → Catalog → Deploy** of `openshift-mcp-server`, apply `openshift-mcp-server-config.yaml` in the target project (default `my-first-model`). The MCP lifecycle operator requires that ConfigMap (`config.toml` key) or the deploy stays `Accepted=False`. Not applied by `install.sh`.
 
-Catalog Deploy runs the server but does **not** put it in Playground. After `MCPServer` is Ready (`oc get mcpserver -n my-first-model`), apply `gen-ai-aa-mcp-servers.yaml` (ConfigMap in `redhat-ods-applications`). Then in **Gen AI studio → Playground** → Settings → **MCP**: select the server → **Auth** (token optional for this in-cluster server) → confirm Connection successful → **View tools**. Prefer a tool-calling model; Llama 3.2 3B often fails silently at tool use. `oc apply` of that file replaces the whole ConfigMap `data` map — merge keys if other MCP entries exist. Not applied by `install.sh`.
+Catalog Deploy runs the server but does **not** put it in Playground. After `MCPServer` is Ready (`oc get mcpserver -n my-first-model`), apply `gen-ai-aa-mcp-servers.yaml` (ConfigMap in `redhat-ods-applications`). Match `url` to `oc get mcpserver … -o jsonpath='{.status.address.url}'` if the UI named the server something other than `mcp-server`. Then in **Gen AI studio → Playground** → Settings → **MCP**: select the server → **Auth** → leave Access token **empty** → Authorize → **View tools**. Prefer a tool-calling model; Llama 3.2 3B often fails silently at tool use. `oc apply` of that file replaces the whole ConfigMap `data` map — merge keys if other MCP entries exist. Not applied by `install.sh`.
+
+#### MCP Auth vs MaaS model API key (common “token invalid” mix-up)
+
+These are **different** credentials:
+
+| What | How this demo authenticates | Playground action |
+|------|-----------------------------|-------------------|
+| **MCP** (`openshift-mcp-server`) | HTTP `/mcp` has **no** Bearer requirement (`require_oauth` unset). K8s tool calls use the pod SA `mcp-viewer` (ClusterRole `view`) from `openshift-mcp-server-config.yaml`. | MCP → Auth: **leave token empty** |
+| **MaaS chat models** (gpt-oss, qwen, …) | LiteLLM gateway expects a minted `sk-oai-…` API key for subscription `redhat-maas` | Use **Gen AI Studio → API keys**, or Secret `wings-maas-gateway-api-key` / `wings-judge-llm` `JUDGE_API_KEY` after `install.sh` mint |
+
+If Playground shows “token is invalid” / `Authentication Error, Invalid proxy server token` in `gen-ai-ui` logs, that is almost always the **model** path rejecting an unknown `sk-…` key (stale key, workshop upstream token, or typo) — **not** MCP Auth. Do not paste `wings-maas-upstream-api-key` into Playground as the model API key.
 
 | File | Purpose |
 |------|---------|
@@ -162,7 +188,7 @@ Catalog Deploy runs the server but does **not** put it in Playground. After `MCP
 | `servicemesh3-istio.yaml` | `Istio` / `IstioCNI` CRs (after operator CSV Succeeded) |
 | `ogx-postgres-dev.yaml` | Lab Postgres for OGX metadata |
 | `ogx-server-wings.yaml` | `OGXServer` wired to demo Llama 3.2 3B IS |
-| `openshift-mcp-server-config.yaml` | ConfigMap `openshift-mcp-server-config` (`config.toml`) for catalog deploy of openshift-mcp-server |
+| `openshift-mcp-server-config.yaml` | ConfigMap `openshift-mcp-server-config` (`config.toml`) + `mcp-viewer` SA/RBAC for catalog deploy |
 | `gen-ai-aa-mcp-servers.yaml` | ConfigMap `gen-ai-aa-mcp-servers` — registers in-cluster MCP URL for Playground MCP tab |
 
 ### Environment variables (Gen AI Studio)
@@ -205,14 +231,25 @@ Standalone: `./scripts/install_react_agent.sh` / `./scripts/uninstall_react_agen
 | `WINGS_AGENTIC_STARTER_KITS_DIR` | `.cache/agentic-starter-kits` | Pre-populated or alternate checkout |
 | `WINGS_REACT_AGENT_MLFLOW_EXPERIMENT` | `wings-react-agent` | MLflow experiment for Helm/Sandbox agent traces |
 
-### MLflow traces (Helm / Sandbox / Playground Load agent)
+### MLflow traces (Helm / Sandbox / Playground)
 
-Traces appear for requests that hit the **deployed ReAct agent** (Helm Route, Sandbox, or Playground **Load agent**). The AgentProfile `model.uri` is the in-cluster agent Service (`langgraph-react-agent:8080/v1`), so Playground chat is proxied through LangGraph (which calls vLLM and runs `mlflow.langchain.autolog()`).
+Traces appear only for HTTP requests that hit the **deployed ReAct agent** (it runs `mlflow.langchain.autolog()` into experiment `wings-react-agent`).
 
-1. Standalone `/mlflow` → workspace **`my-first-model`**
-2. Experiment **`wings-react-agent`** → **Traces** → open a row → **Details & Timeline**
+**Playground does not call `AgentProfile.model.uri`.** Chat goes through `ogxserver/lsd-genai-playground` using providers in ConfigMap `llama-stack-config`. **Load agent** also rewrites the AgentProfile ConfigMap to whatever model is selected in the UI (often a MaaS model) — that path never reaches LangGraph, so no agent traces.
 
-Smoke test after deploy:
+Wire Playground’s namespace model through the agent (re-run after every Playground recreate):
+
+```bash
+./scripts/wire_playground_react_agent.sh
+```
+
+Then in Gen AI studio → Playground:
+
+1. Select model **`llama-32-3b-instruct`** (not a MaaS model such as `llama-scout-17b`)
+2. Optionally **Load agent** → **WINGS ReAct Agent**, but keep the model on **`llama-32-3b-instruct`**
+3. Send a chat → standalone `/mlflow` → workspace **`my-first-model`** → experiment **`wings-react-agent`** → **Traces**
+
+Reliable without Playground (Helm Route):
 
 ```bash
 ROUTE=$(oc get route langgraph-react-agent -n my-first-model -o jsonpath='{.spec.host}')
@@ -220,45 +257,57 @@ curl -sk "https://${ROUTE}/v1/chat/completions" -H 'Content-Type: application/js
   -d '{"model":"llama-32-3b-instruct","messages":[{"role":"user","content":"What is 2+2?"}]}'
 ```
 
-Or Gen AI studio → Playground → **Load agent** → **WINGS ReAct Agent**, send a message, then refresh MLflow Traces.
-
 ### UI verification
 
 - **AI Hub → Agents → Deployments** — **WINGS ReAct Agent** (`sandbox/wings-react-agent-sbx`)
-- **Gen AI studio → Playground → Load agent** — profile **WINGS ReAct Agent** (URI = agent Service)
-- **Gen AI studio → AI asset endpoints → Agents** — same profile
+- **Gen AI studio → Playground** — model **`llama-32-3b-instruct`** after `./scripts/wire_playground_react_agent.sh`
+- **Gen AI studio → AI asset endpoints → Agents** — profile **WINGS ReAct Agent**
 - Helm Route: `oc get route langgraph-react-agent -n my-first-model` then `curl https://<host>/health`
-- MLflow: experiment `wings-react-agent` after a Helm/Sandbox/Playground chat request (see above)
+- MLflow: experiment `wings-react-agent` after a chat that hits the agent Service (see above)
 
 `uninstall.sh` always removes the agent workload (including MLflow RoleBinding). `uninstall.sh --all` also removes the wings-owned Agent Sandbox operator Subscription (and namespace if WINGS created it).
 
-Sandboxes without `maas-default-gateway` get one from `maas-default-gateway.yaml` (TLS cert auto-detected, namespace `redhat-ai-gateway-infra` allowed for `maas-api` routes). ClusterIP gateways are exposed via `maas-default-gateway-route.yaml` on **`maas-gateway.<apps-domain>`** (not `inference-gateway.*` — that name is usually claimed by the `openshift-ai-inference` LoadBalancer DNSRecord). Reencrypt Routes require clearing the Gateway HTTPS hostname filter (SNI mismatch). Without the Route, external mint/inference probes time out. Judge URLs use HTTPRoute paths `/{project}/{model}/v1` (not `/llm/...`). `maas-db-config` is required in both `redhat-ods-applications` and `redhat-ai-gateway-infra`. API key mint goes through `https://<gateway>/maas-api/v1/api-keys` with `oc whoami -t` (port-forward fallback injects Authorino identity headers).
+Sandboxes without `maas-default-gateway` get one from `maas-default-gateway.yaml` (TLS cert auto-detected, namespace `redhat-ai-gateway-infra` allowed for `maas-api` routes). ClusterIP gateways are exposed via `maas-default-gateway-route.yaml` on **`maas-gateway.<apps-domain>`** (not `inference-gateway.*` — that name is usually claimed by the `openshift-ai-inference` LoadBalancer DNSRecord). Reencrypt Routes require clearing the Gateway HTTPS hostname filter (SNI mismatch). Without the Route, external mint/inference probes time out. Judge URLs use HTTPRoute paths `/{project}/{model}/v1` (not `/llm/...`). `maas-db-config` is required in both `redhat-ods-applications` and `redhat-ai-gateway-infra`. API key mint goes through `https://<gateway>/maas-api/v1/api-keys` with `oc whoami -t` (gateway/Authorino must work; port-forward minting is diagnostic only).
 
-Secret `wings-judge-llm` sets both the **agent** (`MAAS_MODEL`, `MAAS_BASE_URL`, `MAAS_API_KEY`) and **judges** (`JUDGE_*`). On GPU clusters the example uses in-cluster llama; `install.sh` patches both to gpt-oss-120b on MaaS-only clusters. `wings-llm-endpoint` ConfigMap is synced from `MAAS_*` for EvalHub/Garak. Judges call the in-cluster MaaS gateway, not the workshop URL directly. The workshop API key lives only in `wings-maas-upstream-api-key` (shared by all ExternalModels) — inject via `WINGS_MAAS_UPSTREAM_API_KEY` or a gitignored local yaml; never commit real keys. Label that Secret `inference.llm-d.ai/ipp-managed=true` so the gateway IPP can inject it (Playground fails with `authType 'apikey' credentials not found` without it).
+The workbench references each of the six LLM Secret keys through individual
+`env[].valueFrom.secretKeyRef` entries. This configuration survives dashboard
+edits; the former custom judge volume is no longer required. The installer runs
+`scripts/configure_workbench_llm.py` after MaaS updates the Secret and waits for
+the new pod configuration. Restart the workbench after external key rotation.
+
+Editing a local Secret YAML does not update the cluster. After replacing the
+workshop key in `secret-wings-maas-upstream-api-key.yaml`, apply that file with
+`oc apply -f manifests/secret-wings-maas-upstream-api-key.yaml` and verify MaaS
+inference. The workshop credential belongs in that Secret's `api-key` field;
+`JUDGE_API_KEY` and `MAAS_API_KEY` use the separate key issued by the local MaaS
+gateway. Keep a valid local MaaS key when rotating only the workshop credential.
+
+Secret `wings-judge-llm` sets both the **agent** (`MAAS_MODEL`, `MAAS_BASE_URL`, `MAAS_API_KEY`) and **judges** (`JUDGE_*`). On GPU clusters the example uses in-cluster llama; `install.sh` patches both to `WINGS_MAAS_MODEL` (default `qwen38-27b`); the separate ReAct service keeps its in-cluster llama configuration. `wings-llm-endpoint` ConfigMap is synced from `MAAS_*` for EvalHub/Garak. Judges call the in-cluster MaaS gateway, not the workshop URL directly. The workshop API key lives only in `wings-maas-upstream-api-key` (shared by all ExternalModels) — inject via `WINGS_MAAS_UPSTREAM_API_KEY` or a gitignored local yaml; never commit real keys. Label that Secret `inference.llm-d.ai/ipp-managed=true` so the gateway IPP can inject it (Playground fails with `authType 'apikey' credentials not found` without it).
 
 | File | Purpose |
 |------|---------|
 | `maas-postgres-dev.yaml` | Lab Postgres for MaaS API key storage (demo only, not HA) |
 | `maas-db-config-secret.yaml` | `maas-db-config` with `DB_CONNECTION_URL` |
 | `secret-wings-maas-upstream-api-key.example.yaml` | Template for workshop upstream `api-key` (`ipp-managed` + `bbr-managed` labels; gitignored copy holds the real value) |
-| `maas-external-model-gpt-oss-120b.yaml` | `ExternalModel` → workshop host (`targetModel: gpt-oss-120b`) |
+| `maas-external-model-gpt-oss-120b.yaml` | `ExternalProvider` + `ExternalModel` → workshop host (`targetModel: gpt-oss-120b`) |
 | `maas-external-model-gpt-oss-20b.yaml` | `ExternalModel` → same host / shared credential (`gpt-oss-20b`) |
 | `maas-external-model-llama-scout-17b.yaml` | `ExternalModel` → same host / shared credential (`llama-scout-17b`) |
 | `maas-external-model-qwen36-35b-a3b.yaml` | `ExternalModel` → same host / shared credential (`qwen36-35b-a3b`) |
+| `maas-external-model-qwen38-27b.yaml` | `ExternalProvider` + `ExternalModel` for the default notebook agent/judge model |
 | `maas-modelref-*.yaml` | Publish each external model to MaaS — `install.sh` applies one per id in `WINGS_MAAS_CATALOG_MODELS` (filenames constructed dynamically, so grep won't find them referenced) |
-| `maas-auth-subscription-redhat-maas.yaml` | Subscription + auth policy for all four modelRefs |
+| `maas-auth-subscription-redhat-maas.yaml` | Default subscription + auth policy for all five modelRefs; installer renders matching lists from the selected catalog |
 
 ### Environment variables
 
 | Variable | Purpose |
 |----------|---------|
 | `WINGS_MAAS_UPSTREAM_API_KEY` | Workshop token for **all** ExternalModels (shared Secret) |
-| `WINGS_MAAS_CATALOG_MODELS` | Space-separated catalog ids (default: `gpt-oss-120b gpt-oss-20b llama-scout-17b qwen36-35b-a3b`) |
+| `WINGS_MAAS_CATALOG_MODELS` | Space-separated catalog ids (default: `gpt-oss-120b gpt-oss-20b llama-scout-17b qwen36-35b-a3b qwen38-27b`) |
 | `WINGS_JUDGE_API_KEY` | Optional override for judge secret after install mints a MaaS key |
 
 ### UI verification (RHOAI 3.5)
 
-- **Gen AI Studio → AI asset endpoints → Models tab** — **gpt-oss-120b**, **gpt-oss-20b**, **llama-scout-17b**, **qwen36-35b-a3b**; **View** shows **Model as a Service** badge
+- **Gen AI Studio → AI asset endpoints → Models tab** — **gpt-oss-120b**, **gpt-oss-20b**, **llama-scout-17b**, **qwen36-35b-a3b**, **qwen38-27b**; **View** shows **Model as a Service** badge
 - **Gen AI Studio → API keys** — create a key scoped to subscription `redhat-maas`
 - **Gen AI Studio → Playground** — create playground after `ogxserver/wings-ogx` is Ready
 - **Gen AI hub → MCP server** — catalog browse (deploy requires MCP lifecycle CRD; no demo deploy needed)
@@ -271,4 +320,4 @@ oc get maasmodelref -n my-first-model
 oc get secret wings-judge-llm -n my-first-model -o jsonpath='{.data.JUDGE_BASE_URL}' | base64 -d; echo
 ```
 
-`JUDGE_BASE_URL` must **not** contain `maas.redhatworkshops.io` after install (in-cluster gateway preferred; workshop fallback is OK for notebooks when gateway probe fails).
+`JUDGE_BASE_URL` must **not** contain `maas.redhatworkshops.io` after install. Notebook and EvalHub calls must pass through local MaaS governance. Failed gateway probes stop installation; no direct-provider fallback is performed.

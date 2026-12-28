@@ -1,0 +1,10 @@
+model: qwen38-27b
+baseUrl: ""
+notebookImage: "3.6"
+agentImage: ""
+credentialsRevision: ""
+features:
+  agent: true
+  playground: true
+  evalhub: true
+  maas: true

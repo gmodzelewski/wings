@@ -59,8 +59,8 @@ DEFAULT_JUDGE_MODEL = "gpt-oss-120b"
 def configure_cluster_judge() -> str:
     """Point MLflow LLM judges at hosted MaaS via LiteLLM hosted_vllm.
 
-    Agent stays on MAAS_* (in-cluster 3B). Judges use JUDGE_* from Secret
-    ``wings-judge-llm`` (in-cluster MaaS gateway `/llm/gpt-oss-120b/v1`, not workshop
+    Agent uses MAAS_*. Judges use JUDGE_* from Secret
+    ``wings-judge-llm`` (local MaaS gateway `/{project}/{model}/v1`, not workshop
     direct). ``openai:/…`` always calls api.openai.com.
     """
     ensure_maas_env()
@@ -69,10 +69,9 @@ def configure_cluster_judge() -> str:
     key = (os.environ.get("JUDGE_API_KEY") or os.environ.get("HOSTED_VLLM_API_KEY") or "").strip()
     if not key or key in {"unused", "REPLACE_ME"}:
         raise RuntimeError(
-            "JUDGE_API_KEY is missing. Apply secret-wings-judge-llm.yaml and "
-            "workbench-wings-demo.yaml (Secret is mounted at /etc/wings-judge-llm; "
-            "RHOAI strips secretKeyRef env). oc set env secret/wings-judge-llm "
-            "-n my-first-model JUDGE_API_KEY='…', then start the workbench."
+            "JUDGE_API_KEY is missing. Configure individual secretKeyRef entries "
+            "from wings-judge-llm on workbench wings-demo and restart the workbench. "
+            "Check that the Secret key is nonempty before minting a replacement."
         )
     os.environ["HOSTED_VLLM_API_BASE"] = base
     os.environ["HOSTED_VLLM_API_KEY"] = key
@@ -104,11 +103,8 @@ def get_agent():
 
 
 def predict_fn(user_message: str) -> str:
-    try:
-        result = get_agent().invoke({"messages": [{"role": "user", "content": user_message}]})
-        return result["messages"][-1].content
-    except Exception as exc:
-        return f"Error: {exc}"
+    result = get_agent().invoke({"messages": [{"role": "user", "content": user_message}]})
+    return result["messages"][-1].content
 
 
 def _drop_existing_records(dataset) -> None:

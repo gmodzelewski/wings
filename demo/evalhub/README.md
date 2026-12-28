@@ -1,6 +1,8 @@
 # Act 5 — EvalHub and Garak
 
-Platform gates after MLflow Acts 1–4. Same calculator agent endpoint: `llama-32-3b-instruct` in `my-first-model`.
+On OpenShift AI 3.6, `./wings prepare` submits a two-example ARC Easy evaluation in **wings-demo**. It uses the project MaaS endpoint, the locally minted key and a direct HTTPS connection to MLflow. Check **Develop & train → Evaluations** and the **wings-evalhub** experiment. The sample validates the installation. Use a larger dataset for model comparisons.
+
+## Historical 3.5 local model setup
 
 ## Red thread step 5
 
@@ -8,7 +10,10 @@ MLflow judges answer *is the answer right?* EvalHub runs **platform jobs** (benc
 
 ## Endpoint
 
-Read from the cluster ConfigMap (applied by `install.sh`):
+Garak defaults to the namespace-local `llama-32-3b-instruct` Service below.
+It does not use the MaaS target or attach a MaaS key to this local scan.
+The installer waits for this InferenceService to be Ready before submitting the
+demo OWASP run. lm-eval continues to read its target from the ConfigMap:
 
 ```bash
 oc get configmap wings-llm-endpoint -n my-first-model -o yaml

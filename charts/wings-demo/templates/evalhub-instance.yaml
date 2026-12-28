@@ -1,0 +1,30 @@
+{{- if .Values.features.evalhub }}
+apiVersion: trustyai.opendatahub.io/v1
+kind: EvalHub
+metadata:
+  name: evalhub
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app: wings-demo
+  annotations:
+    openshift.io/description: WINGS demo EvalHub — lm-eval-harness + Garak providers
+spec:
+  replicas: 1
+  tenancy: single
+  database:
+    type: sqlite
+  providers:
+    - lm-evaluation-harness
+    - garak
+    - guidellm
+  collections:
+    - standard-llm-evals-v1
+    - safety-and-fairness-v1
+  env:
+    # RHOAI MLflow still requires workspace context for experiment APIs.
+    - name: MLFLOW_TRACKING_URI
+      value: https://mlflow.redhat-ods-applications.svc:8443/mlflow
+    - name: MLFLOW_WORKSPACE
+      value: {{ .Release.Namespace }}
+
+{{- end }}

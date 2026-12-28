@@ -1,0 +1,26 @@
+{{- if .Values.features.agent }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: agent-profile-7c9e6679-7425-40de-944b-e07fc1f90ae7
+  namespace: {{ .Release.Namespace }}
+  labels:
+    opendatahub.io/dashboard: "true"
+    opendatahub.io/agent-profile: "true"
+    app.kubernetes.io/part-of: wings-demo
+    app.kubernetes.io/component: react-agent
+data:
+  profile.yaml: |
+    apiVersion: genai.redhat.com/v1alpha1
+    kind: AgentProfile
+    metadata:
+      name: 7c9e6679-7425-40de-944b-e07fc1f90ae7
+    spec:
+      displayName: WINGS ReAct Agent
+      description: LangGraph ReAct agent profile; Playground calls the in-cluster agent Service so MLflow can capture agent traces.
+      model:
+        id: {{ .Values.model }}
+        uri: http://langgraph-react-agent.{{ .Release.Namespace }}.svc.cluster.local:8080/v1
+        sourceType: custom
+
+{{- end }}

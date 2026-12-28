@@ -22,7 +22,7 @@ Four different MLflow objects — do not treat them as one:
 
 `evaluate()` without `.register()` is enough for Evaluation columns. It is **not** enough for the Prompts or Judges catalogs. The `@scorer` substring check (`contains_expected`) cannot be registered — it stays on the `evaluate()` list only.
 
-**Say this before you run cells:** The **agent** uses `MAAS_MODEL` from Secret `wings-judge-llm`. **Judges** use `JUDGE_*` from the same secret (often **gpt-oss-120b** through the in-cluster MaaS gateway). The workshop upstream is only on the `ExternalModel`; judges never call `maas.redhatworkshops.io` directly. Celebrate that scores now have **rationales** you can argue with. Hybrid scoring keeps `contains_expected` so a flaky judge row still has a cheap metric.
+**Say this before you run cells:** The notebook **agent** uses `MAAS_MODEL` and **judges** use `JUDGE_*` from Secret `wings-judge-llm`. The installer currently sets both to `WINGS_MAAS_MODEL` (default **qwen38-27b**) through the local MaaS gateway. The workshop upstream is only on the `ExternalModel`; judges never call `maas.redhatworkshops.io` directly. Celebrate that scores now have **rationales** you can argue with. Hybrid scoring keeps `contains_expected` so a flaky judge row still has a cheap metric.
 
 | Piece | What it is |
 |-------|------------|
@@ -31,7 +31,7 @@ Four different MLflow objects — do not treat them as one:
 | `contains_expected` | Same substring check as Act 3 (`expected_answer` in the output). Eval-only — cannot register. |
 | `Correctness` | Built-in judge vs `expected_facts`. **Register** it so it appears under Judges / Scorers. |
 | `Guidelines` (`numeric_and_clear`) | Judge: digits in the response; one clear arithmetic result. **Register** it so guidelines appear under Judges. |
-| Judge model | `hosted_vllm:/gpt-oss-120b` via LiteLLM + `HOSTED_VLLM_API_BASE` = in-cluster MaaS (`JUDGE_BASE_URL` from Secret `wings-judge-llm`, minted by `install.sh`). Agent stays on in-cluster 3B. Do **not** use `openai:/…` — that always calls api.openai.com. UI: **Gen AI Studio → Models as a Service** shows external model **gpt-oss-120b**. |
+| Judge model | `hosted_vllm:/<JUDGE_MODEL>` via LiteLLM + `HOSTED_VLLM_API_BASE` = in-cluster MaaS (`JUDGE_BASE_URL` from Secret `wings-judge-llm`, minted by `install.sh`). The installer sets the notebook agent and judges to the chosen MaaS model. Do **not** use `openai:/…` — that always calls api.openai.com. UI: **Gen AI Studio → Models as a Service** shows external model **gpt-oss-120b**. |
 | Agent prompt | **v2 only** (precise math assistant; always use calculator). Register as `wings-agent-v2` in **Prompts**. |
 | Experiment | `wings-agent-eval-prod` (Act 3 stays on `wings-agent-eval`) |
 
@@ -51,10 +51,10 @@ Do **not** open `04_evalhub_garak.ipynb` — that is Act 5 (EvalHub/Garak) and p
 
 The notebook inlines the eval code. Do **not** open `evaluate_agent_judges.py` on stage (that file is CLI only).
 
-1. Env — injected `MLFLOW_*` and `JUDGE_*` (Secret `wings-judge-llm`). Experiment `wings-agent-eval-prod`.
+1. Env — injected `MLFLOW_*` and `JUDGE_*` injected through individual references to Secret `wings-judge-llm`. Experiment `wings-agent-eval-prod`.
 2. **SHOW: golden JSONL** — 8 rows; `expected_answer` vs `expected_facts`.
 3. **SHOW: register dataset** — `create_dataset` + `merge_records`, or drop existing rows and merge from git (never silent-reuse).
-4. **SHOW: hybrid scorers** — substring + `Correctness` + `Guidelines`; print `hosted_vllm:/gpt-oss-120b` and `HOSTED_VLLM_API_BASE` (MaaS, not the 3B predictor). **SHOW: register** — `register_prompt(wings-agent-v2)`, `correctness.register()`, `numeric_and_clear.register()`; print that `contains_expected` is eval-only. Re-running this cell is enough to fill Prompts + Judges (no 24-call eval).
+4. **SHOW: hybrid scorers** — substring + `Correctness` + `Guidelines`; print `hosted_vllm:/<JUDGE_MODEL>` and `HOSTED_VLLM_API_BASE` (MaaS, not the 3B predictor). **SHOW: register** — `register_prompt(wings-agent-v2)`, `correctness.register()`, `numeric_and_clear.register()`; print that `contains_expected` is eval-only. Re-running this cell is enough to fill Prompts + Judges (no 24-call eval).
 5. **SHOW: `mlflow.genai.evaluate()`** — define `run_eval` (does not call the LLM yet).
 6. Run **v2** (skip if `v2-judged` is already logged and the clock is tight).
 7. Print the metrics table, then open the standalone MLflow UI.
@@ -71,7 +71,7 @@ Workspace **my-first-model** → experiment **`wings-agent-eval-prod`**:
 4. **Evaluation** → run `v2-judged` — per-example `contains_expected`, `Correctness`, `numeric_and_clear`.
 5. Open a row where substring and judge **disagree**, or a Fail with rationale, and **read the judge text**. Scores and rationales live here, not on the Judges tab.
 
-Eight rows × (1 agent + 2 judges) is about 24 LLM calls. Live numbers will vary on 3B. The story is a **reviewable gate**, not a production SLO.
+Eight rows × (1 agent + 2 judges) is about 24 LLM calls. Live numbers will vary with the selected model. The story is a **reviewable gate**, not a production SLO.
 
 ### 4. CLI alternative (same workbench terminal)
 
@@ -91,9 +91,10 @@ python3 evaluate_agent_judges.py --register-only   # Prompts + Judges only (fast
 | `Field required` / calculator `b` missing | Same as Act 2/3: `b` must be optional. Golden set includes sqrt(144). Re-run the hybrid-scorer cell. |
 | `Workspace context is required` | `os.environ["MLFLOW_WORKSPACE"] = "my-first-model"` then re-run |
 | Empty `MLFLOW_TRACKING_URI` | Stop/start the workbench; confirm `opendatahub.io/mlflow-instance=mlflow` |
-| Judge 401 / `api.openai.com` / `Incorrect API key provided: unused` | You used `openai:/…`. That provider is hosted OpenAI. Re-run the hybrid-scorer cell: print must be `hosted_vllm:/gpt-oss-120b` and `HOSTED_VLLM_API_BASE` must be the MaaS `/v1` URL (Secret `wings-judge-llm`), not the in-cluster 3B predictor. Install `litellm` (`%pip install -r …requirements.txt`). Then re-run `v2-judged`. |
+| 100% trace errors / HTTP 401 `Key is blocked` | Inspect the failed trace and judge assessment errors. If the authenticated local MaaS catalog works but inference returns this provider error, ask the workshop provider administrator to unblock the upstream key, or replace `api-key` in Secret `wings-maas-upstream-api-key` with a valid workshop credential. Re-minting `JUDGE_API_KEY` does not repair a blocked provider credential. Then verify inference and rerun the evaluation. Existing failed traces remain historical failures; select the new run or time range. |
+| Judge 401 / `api.openai.com` / `Incorrect API key provided: unused` | You used `openai:/…`. That provider is hosted OpenAI. Re-run the hybrid-scorer cell: print must be `hosted_vllm:/<JUDGE_MODEL>` and `HOSTED_VLLM_API_BASE` must be the MaaS `/v1` URL (Secret `wings-judge-llm`), not the in-cluster 3B predictor. Install `litellm` (`%pip install -r …requirements.txt`). Then re-run `v2-judged`. |
 | Judge calls OpenAI / `gpt-4o-mini` | Same as 401: URI must be `hosted_vllm:/…`, not `openai:/…` and not the default gpt-4o-mini. |
-| `JUDGE_API_KEY is missing` / env cell prints `JUDGE_MODEL=None` | Three common causes. (1) **Empty Secret key** — `install.sh` creates `wings-judge-llm` with `JUDGE_API_KEY: ""`; run `oc set env secret/wings-judge-llm -n my-first-model JUDGE_API_KEY='<token>'` or `export WINGS_JUDGE_API_KEY='…' && ./install.sh`. Do **not** re-apply `secret-wings-judge-llm.yaml` after setting the token. (2) **Mount stripped** — dashboard reconcile removed `/etc/wings-judge-llm` from the live Notebook; run `oc apply -f manifests/workbench-wings-demo.yaml`, stop/start workbench, verify with `./check.sh` (`workbench judge mount`). (3) **Stale kernel** — restart kernel and re-run the env cell after secret/mount changes. RHOAI strips `secretKeyRef` / `envFrom`; file mount + env cell is the supported path. |
+| `JUDGE_API_KEY is missing` / env cell prints `JUDGE_MODEL=None` | Confirm the Secret contains a nonempty key. Then run `python3 scripts/configure_workbench_llm.py` from the installer checkout to restore the six individual `secretKeyRef` entries and wait for the updated workbench. Do not re-apply the empty Secret example. Secret value changes require a workbench restart, then rerun the env cell. |
 | Judge JSON-parse / empty rationale | Try `JUDGE_MODEL=llama-scout-17b` (less reasoning-token wrapping than gpt-oss). Still compare `contains_expected` on that row. |
 | `only one expected_response or expected_facts` | Correctness forbids both. Git JSONL has `expected_answer` + `expected_facts` only. Re-run the register cell so `math_golden` is **refreshed from git** (do not silent-reuse). Then re-run `v2-judged`. |
 | Eval row errors / 3B context | Same as Act 2/3 — one tool per turn, `max_tokens` 256; skip remaining rows if needed |
@@ -106,7 +107,7 @@ python3 evaluate_agent_judges.py --register-only   # Prompts + Judges only (fast
 
 ## Verification
 
-- [ ] 3B-agent / hosted-judge split was spoken **before** the cells
+- [ ] Agent and judge configuration was explained **before** the cells
 - [ ] Golden JSONL and `expected_facts` were visible in the notebook
 - [ ] Prompt `wings-agent-v2` exists in standalone `/mlflow` → Prompts
 - [ ] Dataset `math_golden` exists in the MLflow Datasets tab

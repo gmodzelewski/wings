@@ -66,19 +66,17 @@ If the operator is not `Managed` yet, do **not** wait for Ready on camera. Use b
 
 ## Fast path (install / check / uninstall)
 
-From the repo root, after `oc login`. RHOAI must already be installed. Install enables MLflow + EvalHub + Garak operators, applies manifests, instantiates ServingRuntime `llama-32-3b-instruct`, and clones this repo onto the workbench. Set `WINGS_LLM_STORAGE_URI` if no InferenceService already exists (do not invent a HuggingFace URI).
+For OpenShift AI 3.6 use the [current quickstart](../README.md#quickstart) and the dedicated **wings-demo** project. The historical notes below describe the older local-model walkthrough.
 
 ```bash
-./install.sh              # full demo install
-./install.sh --skip-llm     # GPU-less sandbox (no InferenceService)
-
-./check.sh                  # verify demo is healthy; exit 1 on failure
-
-./uninstall.sh              # workbench only (shared-cluster safe)
-./uninstall.sh --all        # round-trip reset: workbench + EvalHub (+ ws-proxy) + judge secret + MaaS/OGX demo resources + MLflow CR (keeps LLM + operators)
+./install.sh --prepare
+./check.sh
+./wings reset --prepare
+./uninstall.sh
+./uninstall.sh --all
 ```
 
-Set `WINGS_VERBOSE=1` for detailed progress. Default uninstall never removes operators or the InferenceService.
+The last three commands delete workbench storage. Run them only when intentionally rebuilding or retiring the demo. Plain install leaves the backup model unchanged. The compatibility flag `--skip-llm` also leaves it unchanged.
 
 ## Pre-stage checklist (day before or morning of)
 

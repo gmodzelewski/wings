@@ -23,9 +23,9 @@ EVALHUB_DSC_COMPONENT="${WINGS_EVALHUB_DSC_COMPONENT:-}"
 GARAK_DSC_COMPONENT="${WINGS_GARAK_DSC_COMPONENT:-}"
 
 MAAS_NS="${WINGS_MAAS_NAMESPACE:-models-as-a-service}"
-MAAS_MODEL="${WINGS_MAAS_MODEL:-gpt-oss-120b}"
+MAAS_MODEL="${WINGS_MAAS_MODEL:-qwen38-27b}"
 # Catalog models for Gen AI Studio (shared wings-maas-upstream-api-key). Primary judge stays MAAS_MODEL.
-MAAS_CATALOG_MODELS="${WINGS_MAAS_CATALOG_MODELS:-gpt-oss-120b gpt-oss-20b llama-scout-17b qwen36-35b-a3b}"
+MAAS_CATALOG_MODELS="${WINGS_MAAS_CATALOG_MODELS:-gpt-oss-120b gpt-oss-20b llama-scout-17b qwen36-35b-a3b qwen38-27b}"
 MAAS_SUBSCRIPTION="${WINGS_MAAS_SUBSCRIPTION:-redhat-maas}"
 MAAS_UPSTREAM_ENDPOINT="${WINGS_MAAS_UPSTREAM_ENDPOINT:-maas-rhdp.apps.maas.redhatworkshops.io}"
 MAAS_PART_OF="${WINGS_MAAS_PART_OF:-wings-demo}"
@@ -584,11 +584,15 @@ ogx_dsc_ready() {
   [[ "$ready" == "True" ]]
 }
 
+servicemesh_operator_csv_succeeded() {
+  # Scope to openshift-operators — CSV is copied into every namespace in
+  # AllNamespaces mode; cluster-wide `oc get csv -A` is very slow here.
+  oc get csv -n openshift-operators -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.phase}{"\n"}{end}' 2>/dev/null \
+    | grep -E '^servicemeshoperator3\.' | grep -q 'Succeeded'
+}
+
 servicemesh_installed() {
-  local csv=""
-  csv=$(oc get csv -A -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null \
-    | grep -E '^servicemeshoperator3\.' | head -1 || true)
-  if [[ -z "$csv" ]]; then
+  if ! servicemesh_operator_csv_succeeded; then
     return 1
   fi
   if ! oc get istio default -n "$SM_NS" >/dev/null 2>&1; then
@@ -619,15 +623,9 @@ wait_for_servicemesh_operator() {
   local timeout="${1:-1200}"
   local elapsed=0
   while ((elapsed < timeout)); do
-    if oc get csv -n openshift-operators servicemeshoperator3.v3.4.2 >/dev/null 2>&1 \
-      || oc get csv -A -o name 2>/dev/null | grep -q 'servicemeshoperator3\.'; then
-      local csv=""
-      csv=$(oc get csv -A -o jsonpath='{range .items[*]}{.metadata.namespace}{"/"}{.metadata.name}{" "}{.status.phase}{"\n"}{end}' 2>/dev/null \
-        | grep 'servicemeshoperator3\.' | grep Succeeded | head -1 || true)
-      if [[ -n "$csv" ]]; then
-        info "Service Mesh 3 operator CSV Succeeded"
-        return 0
-      fi
+    if servicemesh_operator_csv_succeeded; then
+      info "Service Mesh 3 operator CSV Succeeded"
+      return 0
     fi
     sleep 10
     elapsed=$((elapsed + 10))
@@ -948,18 +946,15 @@ wait_for_maas_crds() {
   local timeout="${1:-1200}"
   local elapsed=0
   while ((elapsed < timeout)); do
-    if crd_registered 'externalmodels\.maas\.opendatahub\.io' \
+    if crd_registered 'externalmodels\.inference\.opendatahub\.io' \
+      && crd_registered 'externalproviders\.inference\.opendatahub\.io' \
       && crd_registered 'maasmodelrefs\.maas\.opendatahub\.io'; then
-      return 0
-    fi
-    if crd_registered 'externalmodels\.maas\.opendatahub\.io' \
-      && crd_registered 'maasmodelrefs\.models\.opendatahub\.io'; then
       return 0
     fi
     sleep 5
     elapsed=$((elapsed + 5))
   done
-  echo "warning: timed out waiting for MaaS CRDs" >&2
+  echo "error: timed out waiting for RHOAI 3.5+ MaaS ExternalProvider/ExternalModel/ModelRef CRDs" >&2
   return 1
 }
 
@@ -1001,7 +996,7 @@ ensure_maas_postgres() {
     run oc apply -f "${MANIFESTS}/maas-postgres-dev.yaml"
     fresh_db=1
   fi
-  wait_for_pod_grep "$MLFLOW_NS" "wings-maas-postgres" 300 0 || true
+  wait_for_pod_grep "$MLFLOW_NS" "wings-maas-postgres" 300
   ensure_maas_db_secrets
   # maas-api runs its schema migration on startup. If this is a brand-new (empty)
   # Postgres -- e.g. right after `uninstall.sh --all` wiped the old one and
@@ -1103,7 +1098,7 @@ remove_maas_gateway_https_hostname() {
 }
 
 ensure_maas_gateway_route() {
-  local host="" svc="" route_svc="" route_host=""
+  local host="" svc="" route_svc="" route_host="" route_timeout=""
   if [[ ! -f "${MANIFESTS}/maas-default-gateway-route.yaml" ]]; then
     return 0
   fi
@@ -1126,7 +1121,9 @@ ensure_maas_gateway_route() {
     -o jsonpath='{.spec.to.name}' 2>/dev/null || true)
   route_host=$(oc get route maas-default-gateway -n "$GATEWAY_NS" \
     -o jsonpath='{.spec.host}' 2>/dev/null || true)
-  if [[ "$route_svc" != "$svc" || "$route_host" != "$host" ]]; then
+  route_timeout=$(oc get route maas-default-gateway -n "$GATEWAY_NS" \
+    -o jsonpath='{.metadata.annotations.haproxy\.router\.openshift\.io/timeout}' 2>/dev/null || true)
+  if [[ "$route_svc" != "$svc" || "$route_host" != "$host" || "$route_timeout" != "300s" ]]; then
     log "expose maas-default-gateway via Route ${host} -> ${svc}"
     sed -e "s/REPLACE_MAAS_GATEWAY_HOST/${host}/g" \
       -e "s/REPLACE_MAAS_GATEWAY_SERVICE/${svc}/g" \
@@ -1304,8 +1301,46 @@ wait_for_kuadrant_crds() {
   return 1
 }
 
+rhcl_subscription_resolution_failed_msg() {
+  local status="" msg=""
+  status=$(oc get subscription rhcl-operator -n openshift-operators \
+    -o jsonpath='{.status.conditions[?(@.type=="ResolutionFailed")].status}' 2>/dev/null || true)
+  if [[ "$status" != "True" ]]; then
+    return 1
+  fi
+  msg=$(oc get subscription rhcl-operator -n openshift-operators \
+    -o jsonpath='{.status.conditions[?(@.type=="ResolutionFailed")].message}' 2>/dev/null || true)
+  # Truncate long OLM constraint dumps for readable die() output.
+  if ((${#msg} > 400)); then
+    msg="${msg:0:400}..."
+  fi
+  printf '%s' "$msg"
+  return 0
+}
+
 wait_for_connectivity_link() {
-  wait_for_kuadrant_crds "${1:-600}"
+  local timeout="${1:-600}"
+  local elapsed=0 fail_msg="" fail_since=-1
+  # OLM may leave ResolutionFailed=True briefly while re-resolving after a
+  # channel patch; only die once it has stayed True for this many seconds.
+  local fail_grace=60
+  while ((elapsed < timeout)); do
+    if crd_registered 'kuadrants.kuadrant.io'; then
+      return 0
+    fi
+    if fail_msg=$(rhcl_subscription_resolution_failed_msg); then
+      if ((fail_since < 0)); then
+        fail_since=$elapsed
+      elif ((elapsed - fail_since >= fail_grace)); then
+        die "Connectivity Link OLM ResolutionFailed (check authorino vs rhcl channel): ${fail_msg}"
+      fi
+    else
+      fail_since=-1
+    fi
+    sleep 5
+    elapsed=$((elapsed + 5))
+  done
+  return 1
 }
 
 ensure_connectivity_link_operator() {
@@ -1361,35 +1396,7 @@ wait_for_kuadrant_ready() {
   return 1
 }
 
-authorino_service_name() {
-  oc get svc -n "$KUADRANT_NS" -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' 2>/dev/null \
-    | grep -E '^authorino' | head -1
-}
 
-ensure_authorino_tls() {
-  local svc="" authorino_name=""
-  if ! oc get namespace "$KUADRANT_NS" >/dev/null 2>&1; then
-    return 1
-  fi
-  svc=$(authorino_service_name)
-  authorino_name=$(oc get authorino -n "$KUADRANT_NS" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
-  if [[ -z "$svc" || -z "$authorino_name" ]]; then
-    return 1
-  fi
-  oc annotate service "$svc" -n "$KUADRANT_NS" \
-    service.beta.openshift.io/serving-cert-secret-name=authorino-server-cert \
-    --overwrite >/dev/null 2>&1 || true
-  oc patch authorino "$authorino_name" -n "$KUADRANT_NS" --type=merge \
-    -p '{"spec":{"listener":{"tls":{"enabled":true,"certSecretRef":{"name":"authorino-server-cert"}}}}}' \
-    >/dev/null 2>&1 || true
-  oc -n "$KUADRANT_NS" set env deployment/authorino \
-    SSL_CERT_FILE=/etc/ssl/certs/openshift-service-ca/service-ca-bundle.crt \
-    REQUESTS_CA_BUNDLE=/etc/ssl/certs/openshift-service-ca/service-ca-bundle.crt \
-    >/dev/null 2>&1 || true
-  oc annotate gateway maas-default-gateway -n "$GATEWAY_NS" \
-    security.opendatahub.io/authorino-tls-bootstrap=true \
-    --overwrite >/dev/null 2>&1 || true
-}
 
 reconcile_maas_subscription() {
   local phase=""
@@ -1400,7 +1407,8 @@ reconcile_maas_subscription() {
   fi
   log "reconcile failed MaaSSubscription ${MAAS_SUBSCRIPTION}"
   run oc delete tokenratelimitpolicy "maas-trlp-${MAAS_MODEL}" -n "$PROJECT" --ignore-not-found=true
-  run oc apply -f "${MANIFESTS}/maas-auth-subscription-redhat-maas.yaml"
+  python3 "${WINGS_ROOT}/scripts/render_maas_governance.py" \
+    "$PROJECT" "$MAAS_NS" "$MAAS_SUBSCRIPTION" $MAAS_CATALOG_MODELS | oc apply -f -
   local elapsed=0
   while ((elapsed < 120)); do
     phase=$(oc get maassubscription "$MAAS_SUBSCRIPTION" -n "$MAAS_NS" \
@@ -1432,6 +1440,9 @@ bootstrap_maas_upstream_secret() {
   local upstream_key="${WINGS_MAAS_UPSTREAM_API_KEY:-}"
   local secret_file="${MANIFESTS}/secret-wings-maas-upstream-api-key.yaml"
   local example="${MANIFESTS}/secret-wings-maas-upstream-api-key.example.yaml"
+  if [[ -f "$secret_file" ]]; then
+    run oc apply -f "$secret_file"
+  fi
   if [[ -z "$upstream_key" ]]; then
     upstream_key=$(read_secret_key wings-maas-upstream-api-key "$PROJECT" api-key)
   fi
@@ -1472,6 +1483,15 @@ bootstrap_maas_upstream_secret() {
 apply_maas_manifests() {
   local model="" out="" created_any=0
   for model in $MAAS_CATALOG_MODELS; do
+    [[ -f "${MANIFESTS}/maas-external-model-${model}.yaml" && -f "${MANIFESTS}/maas-modelref-${model}.yaml" ]] \
+      || die "missing MaaS manifests for catalog model ${model}"
+    # The compatibility API owns generated 3.5 resources on older installs.
+    # Orphan them before removing that legacy parent to avoid garbage collection.
+    if crd_registered externalmodels.maas.opendatahub.io \
+      && [[ "$(oc get externalmodels.maas.opendatahub.io "$model" -n "$PROJECT" \
+        -o jsonpath='{.metadata.labels.app\.kubernetes\.io/part-of}' 2>/dev/null || true)" == "$MAAS_PART_OF" ]]; then
+      run oc delete externalmodels.maas.opendatahub.io "$model" -n "$PROJECT" --cascade=orphan
+    fi
     if [[ -f "${MANIFESTS}/maas-external-model-${model}.yaml" ]]; then
       out=$(run oc apply -f "${MANIFESTS}/maas-external-model-${model}.yaml")
       echo "$out"
@@ -1481,7 +1501,10 @@ apply_maas_manifests() {
       run oc apply -f "${MANIFESTS}/maas-modelref-${model}.yaml"
     fi
   done
-  run oc apply -f "${MANIFESTS}/maas-auth-subscription-redhat-maas.yaml"
+  # Both governance resources must cover exactly the selected catalog. A model
+  # in only one list stays Pending/NoPairingFound even with a healthy backend.
+  python3 "${WINGS_ROOT}/scripts/render_maas_governance.py" \
+    "$PROJECT" "$MAAS_NS" "$MAAS_SUBSCRIPTION" $MAAS_CATALOG_MODELS | oc apply -f -
   if [[ "$created_any" == 1 ]]; then
     restart_payload_processing_stack
   fi
@@ -1701,18 +1724,10 @@ mint_maas_api_key() {
       return 0
     fi
   fi
-  # Port-forward bypasses Authorino — must inject identity headers manually.
-  key=$(mint_maas_api_key_via_portforward || true)
-  if [[ -n "$key" ]]; then
-    printf '%s' "$key"
-    return 0
-  fi
-  echo "warning: MaaS API key mint failed (gateway Authorino path or port-forward)" >&2
+  # A port-forward can diagnose maas-api, but cannot validate the public auth
+  # path. Do not hide a broken gateway by minting through a bypass.
+  echo "error: MaaS API key mint failed through gateway/Authorino" >&2
   return 1
-}
-
-workshop_direct_base_url() {
-  printf 'https://%s/v1' "${MAAS_UPSTREAM_ENDPOINT}"
 }
 
 maas_inference_probe() {
@@ -1744,22 +1759,9 @@ patch_judge_secret_for_maas() {
     api_key="${WINGS_JUDGE_API_KEY}"
     maas_api_key="${WINGS_JUDGE_API_KEY}"
   fi
-  # Minted gateway keys (sk-oai-*) only work on the local MaaS gateway — never fall
-  # back to workshop upstream for those. Workshop fallback is for upstream tokens only.
-  if [[ "$api_key" != sk-oai-* ]] && ! maas_inference_probe "$base_url" "$api_key"; then
-    local upstream_key=""
-    upstream_key=$(read_secret_key wings-maas-upstream-api-key "$PROJECT" api-key)
-    if [[ -n "$upstream_key" ]]; then
-      echo "warning: in-cluster MaaS gateway inference failed; using workshop direct for MAAS_* and JUDGE_*" >&2
-      maas_base_url=$(workshop_direct_base_url)
-      maas_api_key="$upstream_key"
-      base_url="$maas_base_url"
-      api_key="$upstream_key"
-    fi
-  fi
-  if [[ "$api_key" == sk-oai-* ]] && ! maas_inference_probe "$base_url" "$api_key"; then
-    echo "warning: minted sk-oai key saved but gateway probe failed (check Route maas-default-gateway)" >&2
-  fi
+  [[ "$api_key" == sk-oai-* ]] || die "judges require a minted MaaS API key, not the upstream provider token"
+  maas_inference_probe "$base_url" "$api_key" \
+    || die "MaaS inference failed for ${MAAS_MODEL} at ${base_url}; judge Secret was not overwritten"
   oc create secret generic wings-judge-llm \
     -n "$PROJECT" \
     --from-literal=MAAS_MODEL="$MAAS_MODEL" \
@@ -1860,53 +1862,6 @@ enable_maas_observability() {
   ensure_limitador_redis || echo "warning: Limitador Redis persistence not configured" >&2
 }
 
-enable_maas() {
-  if [[ "${WINGS_SKIP_MAAS:-0}" == 1 ]]; then
-    log "skip MaaS (WINGS_SKIP_MAAS=1)"
-    return 0
-  fi
-  info "enabling MaaS external model ${MAAS_MODEL} for judges"
-  enable_maas_operator || return 0
-  ensure_kuadrant
-  wait_for_kuadrant_ready 600 || true
-  ensure_maas_postgres || true
-  if ! wait_for_maas_crds 120; then
-    wait_for_maas_crds 600 || return 0
-  fi
-  wait_for_maas_namespace 120 || true
-  ensure_maas_gateway || true
-  ensure_authorino_tls || true
-  wait_for_pod_grep "$MLFLOW_NS" "maas-controller" 120 0 || true
-  bootstrap_maas_upstream_secret || return 0
-  apply_maas_manifests || return 0
-  reconcile_maas_subscription || true
-  wait_for_maas_modelref_ready 600 || true
-  ensure_genai_dashboard_prereqs || true
-  enable_maas_observability || true
-  local host="" base_url="" maas_key=""
-  host=$(discover_maas_gateway_host)
-  base_url=$(discover_maas_judge_base_url)
-  if [[ -z "$base_url" ]]; then
-    echo "warning: could not discover MaaS judge base URL" >&2
-    return 0
-  fi
-  maas_key=$(mint_maas_api_key "$host" || true)
-  if [[ -z "$maas_key" ]]; then
-    maas_key=$(read_secret_key wings-judge-llm "$PROJECT" JUDGE_API_KEY)
-    if [[ "$maas_key" != sk-oai-* ]]; then
-      maas_key=""
-    fi
-  fi
-  if [[ -z "$maas_key" ]]; then
-    echo "warning: no MaaS API key for judges; patch judge secret manually" >&2
-    patch_judge_secret_for_maas "$base_url" ""
-    return 0
-  fi
-  patch_judge_secret_for_maas "$base_url" "$maas_key"
-  ensure_maas_gateway_api_key_secret || true
-  sync_llm_endpoint_configmap || true
-  info "MaaS judge endpoint: ${base_url}"
-}
 
 discover_gateway_host() {
   local host="" name
@@ -1976,12 +1931,10 @@ ensure_workbench_judge_mount() {
 }
 
 resolve_evalhub_openai_base_url() {
-  local judge_key="" upstream_key="" gateway_url="" maas_url="" workshop_url=""
+  local judge_key="" gateway_url="" maas_url=""
   judge_key=$(read_secret_key wings-judge-llm "$PROJECT" JUDGE_API_KEY)
-  upstream_key=$(read_secret_key wings-maas-upstream-api-key "$PROJECT" api-key)
   maas_url=$(read_secret_key wings-judge-llm "$PROJECT" MAAS_BASE_URL)
   gateway_url=$(discover_maas_judge_base_url)
-  workshop_url=$(workshop_direct_base_url)
   # Local gateway accepts minted sk-oai keys; workshop upstream token does not.
   if [[ -n "$gateway_url" && "$judge_key" == sk-oai-* ]] && maas_inference_probe "$gateway_url" "$judge_key"; then
     printf '%s' "$gateway_url"
@@ -1991,20 +1944,11 @@ resolve_evalhub_openai_base_url() {
     printf '%s' "$maas_url"
     return 0
   fi
-  if [[ -n "$workshop_url" && -n "$upstream_key" ]] && maas_inference_probe "$workshop_url" "$upstream_key"; then
-    echo "warning: in-cluster MaaS gateway unreachable; EvalHub will use workshop direct" >&2
-    printf '%s' "$workshop_url"
-    return 0
-  fi
-  if [[ -n "$maas_url" ]]; then
+  if [[ "${WINGS_SKIP_MAAS:-0}" == 1 && -n "$maas_url" ]]; then
     printf '%s' "$maas_url"
     return 0
   fi
-  if [[ -n "$gateway_url" ]]; then
-    printf '%s' "$gateway_url"
-    return 0
-  fi
-  printf '%s' "$workshop_url"
+  die "MaaS gateway inference unavailable; refusing to bypass governance for EvalHub"
 }
 
 sync_llm_endpoint_configmap() {
@@ -2124,28 +2068,6 @@ sys.exit(1)
 ' "$name"
 }
 
-submit_demo_garak_owasp_run() {
-  # OWASP LLM Top 10 is EvalHub's Garak benchmark id "owasp_llm_top10".
-  # Submitted with --no-wait so install.sh does not block on a long scan;
-  # the job shows up as "Running" immediately and completes in the background.
-  local job_name="${WINGS_GARAK_DEMO_NAME:-wings-demo-garak-owasp}"
-  if [[ "${WINGS_SKIP_GARAK_DEMO:-0}" == 1 ]]; then
-    log "skip demo Garak OWASP run (WINGS_SKIP_GARAK_DEMO=1)"
-    return 0
-  fi
-  if ! oc get deploy evalhub -n "$PROJECT" >/dev/null 2>&1; then
-    echo "warning: skip demo Garak OWASP run (deploy/evalhub missing in ${PROJECT})" >&2
-    return 0
-  fi
-  if evalhub_job_id_by_name "$job_name" >/dev/null 2>&1; then
-    log "demo Garak OWASP run ${job_name} already submitted -- skip"
-    return 0
-  fi
-  log "submit demo Garak OWASP benchmark run (${job_name}) so Develop & train -> Evaluations has an entry"
-  "${WINGS_ROOT}/scripts/submit_evalhub_eval_run.sh" \
-    --benchmark owasp_llm_top10 --name "$job_name" --no-wait \
-    || echo "warning: failed to submit demo Garak OWASP run" >&2
-}
 
 wait_for_workbench() {
   local elapsed=0 timeout=600 name=""
@@ -2314,11 +2236,14 @@ clone_repo() {
   "
 }
 
-pip_install() {
+
+verify_workbench_maas() {
   local pod
+  wait_for_workbench
   pod=$(workbench_pod)
-  oc exec -n "$PROJECT" "$pod" -- bash -lc \
-    "cd ${DEMO_DEST}/agent-tracing && pip install -q -r requirements.txt --extra-index-url https://pypi.org/simple"
+  info "verifying MaaS from workbench (mounted key, catalog inference, auth rejection)"
+  oc exec -i -n "$PROJECT" "$pod" -c "$WORKBENCH" -- python3 - $MAAS_CATALOG_MODELS \
+    < "${WINGS_ROOT}/scripts/verify_workbench_maas.py"
 }
 
 wait_for_resource_gone() {
@@ -2364,6 +2289,7 @@ purge_mlflow_cr() {
   local cr="${WINGS_MLFLOW_CR:-mlflow}"
   oc delete mlflow "$cr" --ignore-not-found=true 2>/dev/null \
     || run oc delete mlflow "$cr" -n "$MLFLOW_NS" --ignore-not-found=true
+  run oc delete pvc mlflow -n "$MLFLOW_NS" --ignore-not-found=true
 }
 
 delete_evalhub_demo_job_by_name() {
@@ -2407,17 +2333,32 @@ purge_maas_resources() {
   local model=""
   for model in $MAAS_CATALOG_MODELS; do
     run oc delete maasmodelref "$model" -n "$PROJECT" --ignore-not-found=true
-    run oc delete externalmodel "$model" -n "$PROJECT" --ignore-not-found=true
+    run oc delete externalmodels.inference.opendatahub.io "$model" -n "$PROJECT" --ignore-not-found=true
+    run oc delete externalproviders.inference.opendatahub.io "$model" -n "$PROJECT" --ignore-not-found=true
   done
   run oc delete maassubscription "$MAAS_SUBSCRIPTION" -n "$MAAS_NS" --ignore-not-found=true
   run oc delete maasauthpolicy "$MAAS_SUBSCRIPTION" -n "$MAAS_NS" --ignore-not-found=true
+  run oc delete -f "${MANIFESTS}/maas-default-gateway-route.yaml" --ignore-not-found=true
+  run oc delete -f "${MANIFESTS}/maas-default-gateway-config.yaml" --ignore-not-found=true
+  run oc delete configmap wings-llm-endpoint -n "$PROJECT" --ignore-not-found=true
+  run oc delete secret wings-maas-gateway-api-key -n "$PROJECT" --ignore-not-found=true
   run oc delete secret wings-maas-upstream-api-key -n "$PROJECT" --ignore-not-found=true
+  if oc get secret maas-db-config -n redhat-ai-gateway-infra \
+    -o jsonpath='{.metadata.labels.app\.kubernetes\.io/part-of}' 2>/dev/null \
+    | grep -q "$MAAS_PART_OF"; then
+    run oc delete secret maas-db-config -n redhat-ai-gateway-infra --ignore-not-found=true
+  fi
   run oc delete -f "${MANIFESTS}/maas-postgres-dev.yaml" --ignore-not-found=true
   if oc get secret maas-db-config -n "$MLFLOW_NS" \
     -o jsonpath='{.metadata.labels.app\.kubernetes\.io/part-of}' 2>/dev/null \
     | grep -q "$MAAS_PART_OF"; then
     run oc delete secret maas-db-config -n "$MLFLOW_NS" --ignore-not-found=true
   fi
+}
+
+purge_inferenceservice() {
+  run oc delete inferenceservice "$LLM_MODEL" -n "$PROJECT" --ignore-not-found=true
+  run oc delete servingruntime "$LLM_MODEL" -n "$PROJECT" --ignore-not-found=true
 }
 
 purge_ogx_resources() {
@@ -2747,3 +2688,9 @@ purge_observability_resources() {
   purge_observability_operators
   revert_user_workload_monitoring
 }
+
+source "${WINGS_LIB_DIR}/maas_bootstrap.sh"
+
+source "${WINGS_LIB_DIR}/workbench_dependencies.sh"
+
+source "${WINGS_LIB_DIR}/garak_demo.sh"

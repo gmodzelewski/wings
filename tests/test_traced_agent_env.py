@@ -17,9 +17,40 @@ import wings_env  # noqa: E402
 
 @pytest.fixture(autouse=True)
 def clear_maas_env(monkeypatch):
+    monkeypatch.delenv("KUBERNETES_SERVICE_HOST", raising=False)
     for key in wings_env.WINGS_SECRET_KEYS:
         monkeypatch.delenv(key, raising=False)
     monkeypatch.setattr(wings_env, "WINGS_SECRET_DIR", Path("/nonexistent-wings-secret"))
+
+
+def test_workbench_missing_mount_is_reported_before_model_defaults(monkeypatch):
+    monkeypatch.setenv("KUBERNETES_SERVICE_HOST", "api.cluster.local")
+    with pytest.raises(RuntimeError, match="missing from the workbench environment"):
+        wings_env.ensure_maas_env()
+
+
+def test_require_secret_rejects_missing_mount():
+    with pytest.raises(RuntimeError, match="missing from the workbench environment"):
+        wings_env.ensure_maas_env(require_secret=True)
+
+
+def test_workbench_uses_injected_secret_environment_without_mount(monkeypatch):
+    monkeypatch.setenv("KUBERNETES_SERVICE_HOST", "api.cluster.local")
+    for prefix in ("MAAS", "JUDGE"):
+        monkeypatch.setenv(f"{prefix}_MODEL", "qwen38-27b")
+        monkeypatch.setenv(f"{prefix}_BASE_URL", "https://maas.example/v1")
+        monkeypatch.setenv(f"{prefix}_API_KEY", "sk-oai-injected")
+    wings_env.ensure_maas_env(require_secret=True)
+    assert os.environ["JUDGE_API_KEY"] == "sk-oai-injected"
+    assert os.environ["MAAS_BASE_URL"] == "https://maas.example/v1"
+
+
+def test_empty_mounted_config_is_rejected(tmp_path, monkeypatch):
+    monkeypatch.setattr(wings_env, "WINGS_SECRET_DIR", tmp_path)
+    (tmp_path / "MAAS_MODEL").write_text("\n")
+    (tmp_path / "MAAS_BASE_URL").write_text("\n")
+    with pytest.raises(RuntimeError, match="MAAS_MODEL, MAAS_BASE_URL"):
+        wings_env.ensure_maas_env()
 
 
 def test_ensure_maas_env_uses_module_defaults_without_mount(monkeypatch):
@@ -50,21 +81,19 @@ def test_ensure_maas_env_fails_when_mount_missing_required_keys(tmp_path, monkey
         wings_env.ensure_maas_env()
 
 
-def test_apply_workshop_direct_fallback_uses_upstream_mount(tmp_path, monkeypatch):
-    monkeypatch.setattr(wings_env, "UPSTREAM_SECRET_DIR", tmp_path)
-    (tmp_path / "api-key").write_text("sk-workshop-test\n")
-    os.environ["MAAS_BASE_URL"] = (
-        "https://openshift-ai-inference.example/my-first-model/gpt-oss-120b/v1"
-    )
-    os.environ["MAAS_API_KEY"] = "sk-oai-gateway"
-    os.environ["JUDGE_BASE_URL"] = os.environ["MAAS_BASE_URL"]
-    os.environ["JUDGE_API_KEY"] = "sk-oai-gateway"
-
-    wings_env.apply_workshop_direct_fallback()
-
-    assert os.environ["MAAS_BASE_URL"] == wings_env.WORKSHOP_BASE_URL
-    assert os.environ["MAAS_API_KEY"] == "sk-workshop-test"
-    assert os.environ["JUDGE_API_KEY"] == "sk-workshop-test"
+@pytest.mark.parametrize("host", ["maas-gateway.apps.example.com", "openshift-ai-inference.example"])
+def test_secret_loader_preserves_gateway_config(tmp_path, monkeypatch, host):
+    """Never replace MaaS governance with a direct upstream URL/key."""
+    monkeypatch.setattr(wings_env, "WINGS_SECRET_DIR", tmp_path)
+    base = f"https://{host}/my-first-model/qwen38-27b/v1"
+    for prefix in ("MAAS", "JUDGE"):
+        (tmp_path / f"{prefix}_MODEL").write_text("qwen38-27b")
+        (tmp_path / f"{prefix}_BASE_URL").write_text(base)
+        (tmp_path / f"{prefix}_API_KEY").write_text("sk-oai-test")
+    wings_env.ensure_maas_env()
+    for prefix in ("MAAS", "JUDGE"):
+        assert os.environ[f"{prefix}_BASE_URL"] == base
+        assert os.environ[f"{prefix}_API_KEY"] == "sk-oai-test"
 
 
 def test_ensure_maas_env_falls_back_to_judge_api_key(tmp_path, monkeypatch):

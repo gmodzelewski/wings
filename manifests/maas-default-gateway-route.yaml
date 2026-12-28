@@ -13,6 +13,9 @@ metadata:
     app.kubernetes.io/part-of: wings-demo
   annotations:
     router.openshift.io/service-ca-certificate: "true"
+    # Match the model HTTPRoute request timeout; router's shorter default
+    # otherwise cuts off slow hosted-model responses with HTTP 504.
+    haproxy.router.openshift.io/timeout: 300s
 spec:
   host: REPLACE_MAAS_GATEWAY_HOST
   port:

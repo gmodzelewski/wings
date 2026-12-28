@@ -73,6 +73,36 @@ spec:
           imagePullPolicy: IfNotPresent
           workingDir: /opt/app-root/src/wings
           env:
+            - name: JUDGE_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: wings-judge-llm
+                  key: JUDGE_API_KEY
+            - name: JUDGE_BASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: wings-judge-llm
+                  key: JUDGE_BASE_URL
+            - name: JUDGE_MODEL
+              valueFrom:
+                secretKeyRef:
+                  name: wings-judge-llm
+                  key: JUDGE_MODEL
+            - name: MAAS_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: wings-judge-llm
+                  key: MAAS_API_KEY
+            - name: MAAS_BASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: wings-judge-llm
+                  key: MAAS_BASE_URL
+            - name: MAAS_MODEL
+              valueFrom:
+                secretKeyRef:
+                  name: wings-judge-llm
+                  key: MAAS_MODEL
             - name: NOTEBOOK_ARGS
               value: |-
                 --ServerApp.port=8888
@@ -108,13 +138,6 @@ spec:
               name: trusted-ca
               readOnly: true
               subPath: ca-bundle.crt
-            # RHOAI admission strips secretKeyRef env. Mount the Secret as files instead.
-            - mountPath: /etc/wings-judge-llm
-              name: wings-judge-llm
-              readOnly: true
-            - mountPath: /etc/wings-maas-upstream-api-key
-              name: wings-maas-upstream-api-key
-              readOnly: true
       enableServiceLinks: false
       serviceAccountName: wings-demo
       volumes:
@@ -131,11 +154,3 @@ spec:
             items:
               - key: ca-bundle.crt
                 path: ca-bundle.crt
-        - name: wings-judge-llm
-          secret:
-            secretName: wings-judge-llm
-            optional: true
-        - name: wings-maas-upstream-api-key
-          secret:
-            secretName: wings-maas-upstream-api-key
-            optional: true

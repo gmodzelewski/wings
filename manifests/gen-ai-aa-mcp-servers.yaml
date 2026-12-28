@@ -6,8 +6,12 @@
 #   https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/experimenting_with_models_in_the_gen_ai_playground/playground-prerequisites_rhoai-user
 #   https://docs.redhat.com/en/documentation/red_hat_openshift_ai_self-managed/3.5/html/experimenting_with_models_in_the_gen_ai_playground/testing-with-model-context-protocol-servers_rhoai-user
 #
-# URL must match MCPServer status.address.url:
-#   oc get mcpserver mcp-server -n my-first-model -o jsonpath='{.status.address.url}'
+# URL must match MCPServer status.address.url (UI deploy name may not be mcp-server):
+#   oc get mcpserver -n my-first-model -o jsonpath='{range .items[*]}{.metadata.name}{" "}{.status.address.url}{"\n"}{end}'
+#
+# Auth: this in-cluster server does not require a Playground Access token (leave
+# empty). "Invalid proxy server token" in gen-ai-ui is a MaaS sk-oai model key
+# problem, not MCP Auth — see manifests/README.md.
 #
 # Warning: oc apply of this file replaces the entire ConfigMap data map. Merge
 # additional keys manually if other Playground MCP servers were added later.

@@ -4,17 +4,17 @@ Sandbox URLs belong **only** here. Walkthrough modules paste `mlflow_ui` from th
 
 | Attribute | Value |
 |-----------|-------|
-| `gateway_host` | `rhods-dashboard-redhat-ods-applications.apps.ocp5.stormshift.coe.muc.redhat.com` |
-| `mlflow_ui` | `https://rhods-dashboard-redhat-ods-applications.apps.ocp5.stormshift.coe.muc.redhat.com/mlflow` |
-| `maas_gateway_host` | `openshift-ai-inference-openshift-ingress.apps.ocp5.stormshift.coe.muc.redhat.com` |
+| `gateway_host` | `rh-ai.apps.ocp.6phht.sandbox1049.opentlc.com` |
+| `mlflow_ui` | `https://rh-ai.apps.ocp.6phht.sandbox1049.opentlc.com/mlflow` |
+| `maas_gateway_host` | `maas-gateway.apps.ocp.6phht.sandbox1049.opentlc.com` |
 | `dsc_name` | `default-dsc` |
-| `rhoai_version` | `3.5.0` |
-| `workbench_namespace` | `my-first-model` |
+| `rhoai_version` | `3.6.0` |
+| `workbench_namespace` | `wings-demo` |
 | `mlflow_namespace` | `redhat-ods-applications` |
-| `mlflow_workspace` | `my-first-model` |
-| `llm_namespace` | `my-first-model` |
-| `llm_model` | `gpt-oss-120b` |
-| `llm_base_url` | `https://openshift-ai-inference-openshift-ingress.apps.ocp5.stormshift.coe.muc.redhat.com/llm/gpt-oss-120b/v1` |
+| `mlflow_workspace` | `wings-demo` |
+| `llm_namespace` | `wings-demo` |
+| `llm_model` | `qwen38-27b` |
+| `llm_base_url` | `https://maas-gateway.apps.ocp.6phht.sandbox1049.opentlc.com/wings-demo/qwen38-27b/v1` |
 | `mlflow_experiment_tracing` | `wings-agent-tracing` |
 | `mlflow_experiment_eval` | `wings-agent-eval` |
 | `mlflow_experiment_eval_prod` | `wings-agent-eval-prod` |
@@ -23,8 +23,8 @@ Sandbox URLs belong **only** here. Walkthrough modules paste `mlflow_ui` from th
 
 ```bash
 # Standalone MLflow UI (Act 2/3/Module 4 — Traces, Details & Timeline, Evaluation, Datasets)
-# https://rhods-dashboard-redhat-ods-applications.apps.ocp5.stormshift.coe.muc.redhat.com/mlflow
+# https://rh-ai.apps.ocp.6phht.sandbox1049.opentlc.com/mlflow
 
 curl -sk -o /dev/null -w "%{http_code}\n" \
-  https://rhods-dashboard-redhat-ods-applications.apps.ocp5.stormshift.coe.muc.redhat.com/mlflow/health
+  https://rh-ai.apps.ocp.6phht.sandbox1049.opentlc.com/mlflow/health
 ```

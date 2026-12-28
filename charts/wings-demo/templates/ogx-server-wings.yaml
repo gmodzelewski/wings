@@ -1,0 +1,52 @@
+{{- if .Values.features.playground }}
+apiVersion: ogx.io/v1beta1
+kind: OGXServer
+metadata:
+  name: wings-ogx
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/part-of: wings-demo
+spec:
+  overrideConfig:
+    name: wings-ogx-base-config
+    key: config.yaml
+  distribution:
+    name: rh
+  workload:
+    replicas: 1
+    storage:
+      size: 20Gi
+    overrides:
+      env:
+        - name: VLLM_API_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: wings-judge-llm
+              key: MAAS_API_KEY
+        - name: VLLM_URL
+          value: {{ regexReplaceAll "/[^/]+/[^/]+/v1$" .Values.baseUrl "/v1" | quote }}
+        - name: INFERENCE_MODEL
+          value: {{ .Values.model }}
+        - name: VLLM_TLS_VERIFY
+          value: "true"
+        - name: POSTGRES_HOST
+          value: wings-ogx-postgres.{{ .Release.Namespace }}.svc
+        - name: POSTGRES_PORT
+          value: "5432"
+        - name: POSTGRES_DB
+          valueFrom:
+            secretKeyRef:
+              name: wings-ogx-postgres
+              key: POSTGRES_DB
+        - name: POSTGRES_USER
+          valueFrom:
+            secretKeyRef:
+              name: wings-ogx-postgres
+              key: POSTGRES_USER
+        - name: POSTGRES_PASSWORD
+          valueFrom:
+            secretKeyRef:
+              name: wings-ogx-postgres
+              key: POSTGRES_PASSWORD
+
+{{- end }}
